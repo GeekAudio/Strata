@@ -51,6 +51,22 @@ class Which(unittest.TestCase):
         self.assertEqual(set(K.CONFIG_KEYS), {F.MTP_CONFIG_KEY, F.MTP_MODE_KEY, F.LOOP_CONFIG_KEY})
 
 
+class PleIoArgs(unittest.TestCase):
+    def test_passes_explicit_ple_mode_to_a_supporting_standalone_engine(self):
+        cfg = {
+            "arch": K.ARCH,
+            "model_name": "qwen4-35b-a3b-compact",
+            "args": ["--ple-io", "mmap", "--max-ctx", "2048"],
+        }
+        for capabilities in ({"ple_io": "1"}, {"serve": "1"}, None):
+            with self.subTest(capabilities=capabilities), mock.patch.object(K, "features", return_value=capabilities):
+                args = server.engine_args(cfg, "strata-q4-lite", announce=False)
+                if capabilities == {"ple_io": "1"}:
+                    self.assertEqual(args, cfg["args"])
+                else:
+                    self.assertEqual(args, ["--max-ctx", "2048"])
+
+
 class Sidecars(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()

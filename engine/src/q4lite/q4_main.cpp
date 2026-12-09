@@ -349,9 +349,9 @@ int main(int argc, char** argv) {
 #endif
     if (o.version) { std::printf("strata-q4-lite %s\n", Q4LITE_VERSION); return 0; }
 #if defined(STRATA_USE_HIP)
-    if (o.features) { std::printf("features vision=1 mtp=1 loop=1 parallel=1 serve=1 version=%s\n", Q4LITE_VERSION); return 0; }
+    if (o.features) { std::printf("features vision=1 mtp=1 loop=1 parallel=1 serve=1 ple_io=1 version=%s\n", Q4LITE_VERSION); return 0; }
 #else
-    if (o.features) { std::printf("features vision=1 mtp=1 loop=1 parallel=1 serve=1 dflash2=1 version=%s\n", Q4LITE_VERSION); return 0; }
+    if (o.features) { std::printf("features vision=1 mtp=1 loop=1 parallel=1 serve=1 ple_io=1 dflash2=1 version=%s\n", Q4LITE_VERSION); return 0; }
 #endif
     if (o.mtp_q4_selftest) { std::string rep; const bool ok = mtp_q4_selftest(o.device, rep); std::printf("%smtp-q4-selftest: %s\n", rep.c_str(), ok ? "PASS" : "FAIL"); return ok ? 0 : 1; }
     if (!o.encode_image.empty()) return encode_image_mode(o);

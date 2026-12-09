@@ -41,6 +41,8 @@ The Compact model uses `Qwen4-35B-A3B-Compact.strata` and
 [Strata model repository](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata).
 The files total about 23 GB. Both files were verified against their
 published SHA-256 checksums and used for a full local model run.
+The desktop app memory-maps the PLE table so the first request can
+load rows on demand. Use `--ple-io mmap` for the same mode in the CLI.
 
 ## RTX 3080 results
 
@@ -96,6 +98,7 @@ renderer，二进制使用临时签名。
 Compact 主模型与必需的 PLE 文件合计约 23 GB，可从
 [Strata 模型仓库](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
 取得。两份文件均通过官方 SHA-256 校验，并已用于完整模型推理。
+桌面版通过内存映射按需读取 PLE 表。命令行可用 `--ple-io mmap` 选择相同模式。
 
 打包版使用更新的 NVK renderer 和逐查询稀疏注意力评分。在同一张 RTX 3080
 上、2048 token 上下文中，Compact 模型的命令行实测生成速度从约 5.4 提升到 30.3–35.7 token/s，

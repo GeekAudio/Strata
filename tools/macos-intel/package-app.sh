@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 4 ]]; then
-    printf 'Usage: %s <Intel CUDA engine package> <private Python with Jinja2 and regex> <converted Qwen4 tokenizer directory> <output directory>\n' "$0" >&2
+    printf 'Usage: %s <Intel CUDA engine package> <private Python with Jinja2, regex and psutil> <converted Qwen4 tokenizer directory> <output directory>\n' "$0" >&2
     exit 64
 fi
 engine=$1
@@ -77,7 +77,7 @@ import sys
 
 dest = Path(sys.argv[1])
 dest.mkdir(parents=True, exist_ok=True)
-for module, dist in (("jinja2", "jinja2"), ("markupsafe", "MarkupSafe"), ("regex", "regex")):
+for module, dist in (("jinja2", "jinja2"), ("markupsafe", "MarkupSafe"), ("regex", "regex"), ("psutil", "psutil")):
     source = Path(importlib.import_module(module).__file__).parent
     shutil.copytree(source, dest / source.name, ignore=shutil.ignore_patterns("__pycache__"))
     metadata = next(p for p in importlib.metadata.files(dist) if p.name == "METADATA")
@@ -85,7 +85,7 @@ for module, dist in (("jinja2", "jinja2"), ("markupsafe", "MarkupSafe"), ("regex
     shutil.copytree(info, dest / info.name)
 PY
 PYTHONHOME="$resources/python" PYTHONPATH="$resources/terminal" PYTHONDONTWRITEBYTECODE=1 \
-    "$resources/python/bin/python3.12" -c 'from serve import server; import jinja2, regex'
+    "$resources/python/bin/python3.12" -c 'from serve import server; import jinja2, regex, psutil'
 plutil -lint "$contents/Info.plist" "$resources/zh-Hans.lproj/Localizable.strings"
 lipo "$contents/MacOS/Strata" -verify_arch x86_64
 codesign --force --deep --sign - "$app"

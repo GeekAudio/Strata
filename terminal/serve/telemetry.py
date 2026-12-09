@@ -1435,6 +1435,11 @@ def monitor_reader(index=0, amd=False):
     has nothing to read, the driver's ADL2 (#4884), and on a Mac the Apple Silicon temperature and power when STRATA_MACOS_SENSORS=1
     (AppleSensors: private calls, so only here, never in the server's VRAM checks or the drafter's sizing).  Every other caller keeps
     gpu_reader, so their decisions are unchanged."""
+    if sys.platform == "darwin" and not amd and sysinfo.machine() == "x86_64":
+        from serve.nvk_telemetry import NvkReader
+        nvk = NvkReader(index)
+        if nvk.ok():
+            return nvk
     g = gpu_reader(index, amd)
     if sys.platform == "darwin" and not amd and hasattr(g, "attach_sensors"):
         sensors = apple_sensors()                    # None unless STRATA_MACOS_SENSORS=1
@@ -1617,6 +1622,14 @@ def _cpu_name():
             return winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
         except OSError:
             pass
+    elif sys.platform == "darwin":
+        try:
+            name = subprocess.check_output(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
+                                           text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+            if name:
+                return name
+        except (OSError, subprocess.SubprocessError):
+            pass
     elif os.path.exists("/proc/cpuinfo"):
         with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -1739,6 +1752,8 @@ class Telemetry:
         if win_amd is None and isinstance(self.gpu, _Metal) and self.gpu.ok():
             ws = metal_working_set()
             vram_total = ws >> 20 if ws else None
+        elif getattr(self.gpu, "vram_total", None):
+            vram_total = sum(getattr(g, "vram_total", None) or 0 for _, g in self.gpus) >> 20
         self.static = {
             "gpu_name": gpu_name,
             "gpu_vram_total_mib": (sum(c["vram_bytes"] for c in win_amd) >> 20

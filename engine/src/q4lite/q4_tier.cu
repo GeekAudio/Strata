@@ -44,7 +44,10 @@ uint64_t q4_free_device_bytes(int device, uint64_t* total_bytes, bool* integrate
     size_t fr = 0, tot = 0;
     cudaMemGetInfo(&fr, &tot);
     int integ = 0;
-    cudaDeviceGetAttribute(&integ, cudaDevAttrIntegrated, device);
+    if (cudaDeviceGetAttribute(&integ, cudaDevAttrIntegrated, device) != cudaSuccess) {
+        // Some discrete drivers omit this optional query. Do not leave its error pending for the first kernel.
+        (void)cudaGetLastError();
+    }
     if (total_bytes) *total_bytes = tot;
     if (integrated) *integrated = integ != 0;
 #ifdef __linux__

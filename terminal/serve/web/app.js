@@ -789,7 +789,7 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
 
 function facts(el, rows) {
   el.innerHTML = rows.filter((r) => r[1] != null && r[1] !== "").map(([k, v, copy]) =>
-    `<dt>${esc(k)}</dt><dd>${copy ? `<code>${esc(v)}</code><button class="st-btn st-btn--icon" data-copy="${esc(v)}" aria-label="Copy">${icon("copy")}</button>` : esc(v)}</dd>`).join("");
+    `<dt>${esc(k)}</dt><dd>${copy ? `<code>${esc(v)}</code><button class="st-btn st-btn--icon" data-copy="${esc(v)}" aria-label="${esc(tr("about.copy", "Copy"))}">${icon("copy")}</button>` : esc(v)}</dd>`).join("");
 }
 // INFO cvec=project:4-44[:singleL] | add:A-B | 0
 function projectionText(c) {
@@ -878,20 +878,50 @@ async function loadConfig() {
   const c = await r.json();
   cfgKeys = c.keys || [];
   $("cfg-file").textContent = c.file || "";
+  const configHelp = {
+    "sampling.temperature": tr("about.config.sampling.temperature", "Default temperature for requests that send none (0 = greedy; without it the model card's: 1.0 thinking, 0.7 not)"),
+    "sampling.top_p": tr("about.config.sampling.top-p", "Default top_p for requests that send none"),
+    "sampling.top_k": tr("about.config.sampling.top-k", "Default top_k for requests that send none (1-64)"),
+    "sampling.min_p": tr("about.config.sampling.min-p", "Default min_p for requests that send none"),
+    "reasoning_budget_tokens": tr("about.config.reasoning-budget-tokens", "Cap the thinking of every request at this many tokens (0 or empty: no cap)"),
+    "fit_max_tokens": tr("about.config.fit-max-tokens", "Shorten a max_tokens that does not fit the context (on by default); off: answer 400 like llama.cpp"),
+    "anthropic_thinking": tr("about.config.anthropic-thinking", "Anthropic requests that do not ask for thinking: think as the model does (model) or not (on_request)"),
+    "effort_position": tr("about.config.effort-position", "Where a non-default reasoning effort goes: start (the default) or end (keeps the cache when it changes)"),
+    "slot_cache_mib": tr("about.config.slot-cache-mib", "Inkling-2-Mini: MiB of RAM that keep a conversation the engine would overwrite (a title, a summary) and put it back; 0 or empty: off"),
+    "conversation_cache_gb": tr("about.config.conversation-cache-gb", "Inkling-2-Mini (CUDA): GB of disk that keep conversations across a slot overwrite or an engine restart (default 8; 0: off)"),
+    "aliases": tr("about.config.aliases", "Other model names the server lists and answers to (comma-separated)"),
+    "idle_unload_s": tr("about.config.idle-unload-s", "Unload the model after this many seconds without requests (0 or empty: never)"),
+    "mtp": tr("about.config.mtp", "Draft layer (MTP): off starts the engine without it (about 1 GB less graphics memory, slower words per second); empty or on: as installed"),
+    "lazy_load": tr("about.config.lazy-load", "Start without loading the model; the first request loads it (text only)"),
+    "engine_silence_s": tr("about.config.engine-silence-s", "End a request when the engine says nothing for this long (default 300 s, 0 = wait)"),
+    "api_monitor": tr("about.config.api-monitor", "Keep the last 100 requests' prompts and answers in memory for /api-monitor"),
+    "open_browser": tr("about.config.open-browser", "Open the chat page in the browser when the model is ready"),
+    "vram_reserve_mib": tr("about.config.vram-reserve-mib", "VRAM in MiB the engine leaves free for other programs (engine default 700)"),
+  };
+  const configChoices = {
+    "default": tr("about.choice.default", "Default"),
+    "on": tr("about.choice.on", "On"),
+    "off": tr("about.choice.off", "Off"),
+    "model": tr("about.choice.model", "As the model"),
+    "on_request": tr("about.choice.on-request", "When requested"),
+    "start": tr("about.choice.start", "At the start"),
+    "end": tr("about.choice.end", "At the end"),
+  };
   $("cfg-form").innerHTML = cfgKeys.map((k, i) => {
     const id = `cfg-${i}`, v = k.value;
+    const help = configHelp[k.key] || k.help;
     let input;
     if (k.kind === "bool" || k.kind === "enum") {
       const opts = k.kind === "bool" ? [["true", "on"], ["false", "off"]] : k.choices.map((x) => [x, x]);
       const cur = v == null ? "" : String(v);
-      input = `<select class="st-input" id="${id}"><option value=""${cur === "" ? " selected" : ""}>default</option>` +
-        opts.map(([val, text]) => `<option value="${esc(val)}"${cur === val ? " selected" : ""}>${esc(text)}</option>`).join("") + `</select>`;
+      input = `<select class="st-input" id="${id}"><option value=""${cur === "" ? " selected" : ""}>${esc(configChoices.default)}</option>` +
+        opts.map(([val, text]) => `<option value="${esc(val)}"${cur === val ? " selected" : ""}>${esc(configChoices[text] || text)}</option>`).join("") + `</select>`;
     } else {
       const text = v == null ? "" : Array.isArray(v) ? v.join(", ") : String(v);
       input = `<input class="st-input" id="${id}" ${k.kind === "number" ? 'type="number" step="any" min="0"' : 'type="text"'} ` +
-        `value="${esc(text)}" placeholder="default" autocomplete="off">`;
+        `value="${esc(text)}" placeholder="${esc(configChoices.default)}" autocomplete="off">`;
     }
-    return `<label for="${id}" title="${esc(k.help)}">${esc(k.help)}<code>${esc(k.key)}</code></label>${input}`;
+    return `<label for="${id}" title="${esc(help)}">${esc(help)}<code>${esc(k.key)}</code></label>${input}`;
   }).join("");
   $("cfg-card").hidden = false;
 }

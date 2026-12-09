@@ -185,7 +185,8 @@ private:
     std::vector<uint8_t*> trunk_blocks_;
     uint8_t* sec4_ = nullptr;
     uint8_t* h_embed_buf_ = nullptr;
-    uint8_t* h_sec4_ = nullptr;        // pinned host block of the experts that do not fit the card (load_experts)
+    std::vector<uint8_t*> expert_device_blocks_;
+    std::vector<uint8_t*> expert_host_blocks_;
     uint8_t* ple_seed_buf_ = nullptr;  // STRATA_HALO_Q4: device Q8_0 hot-seed PLE buffer
     int device_ = 0;
     std::vector<void*> packed_bufs_;

@@ -4,10 +4,17 @@
 #include "q4_halo.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <numeric>
+
+#if defined(STRATA_USE_NVK_CUDA)
+#include <cuda.h>
+extern "C" CUresult nvkCudaDeviceGetMaxAllocationSize(size_t*, CUdevice);
+#endif
 
 namespace strata::q4lite {
 
@@ -107,62 +114,85 @@ bool GpuModel::load_experts(const Q4File& f, const ExpertPlan& plan, std::string
     std::vector<uint32_t> by_file(n);
     std::iota(by_file.begin(), by_file.end(), 0u);
     std::sort(by_file.begin(), by_file.end(), [&](uint32_t a, uint32_t b) { return file_off[a] < file_off[b]; });
-    std::vector<uint64_t> pos(n);   // offset inside the pool (VRAM or host) the slab goes to
-    {
-        uint64_t pv = 0, ph = 0;
-        for (uint32_t k : by_file) {
-            if (expert_in_vram[k]) { pos[k] = pv; pv += experts[k].body_bytes; }
-            else { pos[k] = ph; ph += experts[k].body_bytes; }
-        }
+    uint64_t block_limit = std::numeric_limits<uint64_t>::max();
+#if defined(STRATA_USE_NVK_CUDA)
+    size_t limit = 0;
+    if (nvkCudaDeviceGetMaxAllocationSize(&limit, device_) != CUDA_SUCCESS || limit == 0) {
+        err = "the CUDA renderer did not report its allocation limit";
+        return false;
     }
+    block_limit = limit;
+#endif
+    struct Block {
+        uint64_t bytes = 0;
+        uint8_t* device = nullptr;
+        uint8_t* host = nullptr;
+    };
+    struct Placement { size_t block; uint64_t offset; };
+    std::array<std::vector<Block>, 2> pools;
+    std::vector<Placement> placement(n);
+    for (uint32_t k : by_file) {
+        auto& blocks = pools[expert_in_vram[k]];
+        const uint64_t bytes = experts[k].body_bytes;
+        if (bytes > block_limit) { err = "expert slab exceeds the allocation limit"; return false; }
+        if (blocks.empty() || bytes > block_limit - blocks.back().bytes) blocks.emplace_back();
+        placement[k] = {blocks.size() - 1, blocks.back().bytes};
+        blocks.back().bytes += bytes;
+    }
+
     cudaError_t e = cudaSuccess;
-    uint8_t* h_dev = nullptr;   // the device-side address of the pinned block
-    if (vram_bytes) {
-        e = cudaMalloc(reinterpret_cast<void**>(&sec4_), static_cast<size_t>(vram_bytes));
-        if (e != cudaSuccess) { err = cuda_err(e, "cudaMalloc (expert pool, " + std::to_string(vram_bytes >> 20) + " MiB)"); return false; }
+    for (auto& block : pools[1]) {
+        e = cudaMalloc(reinterpret_cast<void**>(&block.device), static_cast<size_t>(block.bytes));
+        if (e != cudaSuccess) { err = cuda_err(e, "cudaMalloc (expert pool, " + std::to_string(block.bytes >> 20) + " MiB)"); return false; }
+        expert_device_blocks_.push_back(block.device);
     }
-    if (host_bytes) {
+    for (auto& block : pools[0]) {
         void* hp = nullptr;
 #if defined(STRATA_USE_HIP)
-        // STRATA_HALO_Q4 (Strix Halo): the experts that do not fit the carve-out go to zero-copy coherent host memory (GTT).  That memory is the machine's RAM: on Linux the request is
-        // checked against MemAvailable first (6 GiB stay free for the system; hipMemGetInfo said nothing about it), and a start never ends here: when the zero-copy allocation is
-        // refused by the check or by the driver, the stock pinned allocation (cudaHostAlloc) is tried, which is what the switch off does.
+        // Strix Halo can use coherent GTT if enough system memory remains.
         bool zc = halo_q4_on(device_);
 #ifdef __linux__
         if (zc) {
             const uint64_t avail = q4_linux_mem_available_bytes();
-            if (avail != 0 && host_bytes + (6ull << 30) > avail) {
-                std::fprintf(stderr, "strata-q4-lite: STRATA_HALO_Q4: %llu MiB of experts for host memory but MemAvailable is %llu MiB (6 GiB stay free): no zero-copy GTT allocation, the stock pinned allocation is used\n",
-                             static_cast<unsigned long long>(host_bytes >> 20), static_cast<unsigned long long>(avail >> 20));
+            if (avail != 0 && block.bytes + (6ull << 30) > avail) {
+                std::fprintf(stderr, "strata-q4-lite: STRATA_HALO_Q4: %llu MiB of experts for host memory but MemAvailable is %llu MiB (6 GiB stay free for the system); using pinned memory\n",
+                             static_cast<unsigned long long>(block.bytes >> 20), static_cast<unsigned long long>(avail >> 20));
                 zc = false;
             }
         }
 #endif
-        e = cudaErrorMemoryAllocation;   // "not allocated yet" for the fallback below
+        e = cudaErrorMemoryAllocation;
         if (zc) {
             unsigned int flags = hipHostMallocPortable | hipHostMallocMapped;
 #ifdef hipHostMallocCoherent
             flags |= hipHostMallocCoherent;
 #endif
-            e = hipHostMalloc(&hp, static_cast<size_t>(host_bytes), flags);
+            e = hipHostMalloc(&hp, static_cast<size_t>(block.bytes), flags);
             if (e != cudaSuccess) {
-                std::fprintf(stderr, "strata-q4-lite: STRATA_HALO_Q4: zero-copy host allocation of %llu MiB failed (%s): the stock pinned allocation is used\n",
-                             static_cast<unsigned long long>(host_bytes >> 20), cudaGetErrorString(e));
+                std::fprintf(stderr, "strata-q4-lite: STRATA_HALO_Q4: zero-copy host allocation of %llu MiB failed (%s); using pinned memory\n",
+                             static_cast<unsigned long long>(block.bytes >> 20), cudaGetErrorString(e));
                 (void) cudaGetLastError();
                 hp = nullptr;
             }
         }
-        if (e != cudaSuccess) e = cudaHostAlloc(&hp, static_cast<size_t>(host_bytes), cudaHostAllocPortable | cudaHostAllocMapped);
+        if (e != cudaSuccess) e = cudaHostAlloc(&hp, static_cast<size_t>(block.bytes), cudaHostAllocPortable | cudaHostAllocMapped);
+#elif defined(STRATA_USE_NVK_CUDA)
+        // NVK exposes a device address for ordinary CUDA pinned allocations.
+        e = cudaMallocHost(&hp, static_cast<size_t>(block.bytes));
 #else
-        e = cudaHostAlloc(&hp, static_cast<size_t>(host_bytes), cudaHostAllocPortable | cudaHostAllocMapped);
+        e = cudaHostAlloc(&hp, static_cast<size_t>(block.bytes), cudaHostAllocPortable | cudaHostAllocMapped);
 #endif
-        if (e != cudaSuccess) { err = cuda_err(e, "cudaHostAlloc (pinned experts, " + std::to_string(host_bytes >> 20) + " MiB)"); return false; }
-        h_sec4_ = static_cast<uint8_t*>(hp);
+        if (e != cudaSuccess) { err = cuda_err(e, "cudaHostAlloc (pinned experts, " + std::to_string(block.bytes >> 20) + " MiB)"); return false; }
+        block.host = static_cast<uint8_t*>(hp);
+        expert_host_blocks_.push_back(block.host);
         void* dp = nullptr;
         e = cudaHostGetDevicePointer(&dp, hp, 0);
         if (e != cudaSuccess) { err = cuda_err(e, "cudaHostGetDevicePointer"); return false; }
-        h_dev = static_cast<uint8_t*>(dp);
+        block.device = static_cast<uint8_t*>(dp);
     }
+    const auto block_of = [&](uint32_t k) -> const Block& {
+        return pools[expert_in_vram[k]][placement[k].block];
+    };
 
     // ---- read Section 4 in file order through a staging buffer (windows of up to 64 MiB), distribute the slabs
     void* st = nullptr;
@@ -186,12 +216,15 @@ bool GpuModel::load_experts(const Q4File& f, const ExpertPlan& plan, std::string
             if (expert_in_vram[k]) {
                 size_t b = a + 1;
                 uint64_t len = experts[k].body_bytes;
-                while (b < j && expert_in_vram[by_file[b]]) { len += experts[by_file[b]].body_bytes; ++b; }
-                e = cudaMemcpy(sec4_ + pos[k], stage + (file_off[k] - w0), static_cast<size_t>(len), cudaMemcpyHostToDevice);
+                while (b < j && expert_in_vram[by_file[b]] && placement[by_file[b]].block == placement[k].block) {
+                    len += experts[by_file[b]].body_bytes;
+                    ++b;
+                }
+                e = cudaMemcpy(block_of(k).device + placement[k].offset, stage + (file_off[k] - w0), static_cast<size_t>(len), cudaMemcpyHostToDevice);
                 if (e != cudaSuccess) { err = cuda_err(e, "cudaMemcpy H2D (experts)"); ok = false; break; }
                 a = b;
             } else {
-                std::memcpy(h_sec4_ + pos[k], stage + (file_off[k] - w0), experts[k].body_bytes);
+                std::memcpy(block_of(k).host + placement[k].offset, stage + (file_off[k] - w0), experts[k].body_bytes);
                 ++a;
             }
         }
@@ -205,9 +238,11 @@ bool GpuModel::load_experts(const Q4File& f, const ExpertPlan& plan, std::string
     rdna23_host_slabs.resize(n);
     rdna23_vram_slabs.resize(n);
     for (size_t k = 0; k < n; ++k) {
-        slabs[k] = expert_in_vram[k] ? sec4_ + pos[k] : h_dev + pos[k];
-        rdna23_host_slabs[k] = expert_in_vram[k] ? nullptr : (h_sec4_ + pos[k]);
-        rdna23_vram_slabs[k] = expert_in_vram[k] ? (sec4_ + pos[k]) : nullptr;
+        const auto& block = block_of(static_cast<uint32_t>(k));
+        const auto offset = placement[k].offset;
+        slabs[k] = block.device + offset;
+        rdna23_host_slabs[k] = block.host ? block.host + offset : nullptr;
+        rdna23_vram_slabs[k] = expert_in_vram[k] ? slabs[k] : nullptr;
     }
     e = cudaMalloc(reinterpret_cast<void**>(&d_experts), n * sizeof(ExpertDesc));
     if (e == cudaSuccess) e = cudaMemcpy(d_experts, experts.data(), n * sizeof(ExpertDesc), cudaMemcpyHostToDevice);
@@ -215,14 +250,16 @@ bool GpuModel::load_experts(const Q4File& f, const ExpertPlan& plan, std::string
     if (e == cudaSuccess) e = cudaMemcpy(slab_tab_, slabs.data(), n * sizeof(void*), cudaMemcpyHostToDevice);
     if (e != cudaSuccess) { err = cuda_err(e, "expert tables"); return false; }
     d_slab_ptrs = slab_tab_;
-    d_sec4 = sec4_ ? sec4_ : h_dev;   // kernels address slabs through slab_ptrs; this only has to be non-null
+    // With a slab table, kernels only use d_sec4 for the non-null check.
+    d_sec4 = pools[1].empty() ? (pools[0].empty() ? nullptr : pools[0].front().device) : pools[1].front().device;
     expert_bytes = total;
     expert_vram_bytes = vram_bytes;
     expert_host_bytes = host_bytes;
     experts_vram = static_cast<int>(std::count(expert_in_vram.begin(), expert_in_vram.end(), 1));
     experts_host = static_cast<int>(n) - experts_vram;
     if (!sync_rdna23_slab_split(err)) return false;
-    cudaDeviceSynchronize();
+    e = cudaDeviceSynchronize();
+    if (e != cudaSuccess) { err = cuda_err(e, "expert upload synchronization"); return false; }
     load_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return true;
 }

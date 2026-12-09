@@ -1,0 +1,11 @@
+"Quit Strata" = "退出 Strata";
+"Edit" = "编辑";
+"Undo" = "撤销";
+"Redo" = "重做";
+"Cut" = "剪切";
+"Copy" = "复制";
+"Paste" = "粘贴";
+"Select All" = "全选";
+"Starting the local Strata server…" = "正在启动 Strata 本地服务…";
+"Strata could not start.\n%@" = "Strata 无法启动。\n%@";
+"The Strata server exited (%d).\nDetails: %@" = "Strata 服务已退出（%d）。\n日志位于 %@";

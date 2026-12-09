@@ -2,11 +2,20 @@
 
 This build runs the Qwen4 engine on Intel macOS through Hackintosh CUDA.
 The tested GPU is a GeForce RTX 3080 10 GB (`sm_86`), using macOS 26.7.4.
-The ZIP contains the `strata-q4-lite` engine, its CUDA runtime libraries,
-and an installer. A working NVIDIA macOS driver and its NVK renderer are
-required. The binary is ad-hoc signed.
+The release offers a desktop app and a command-line engine for macOS 26.
+Both need a working NVIDIA macOS driver and its NVK renderer. The Intel
+builds use ad-hoc signatures.
 
-## Install and check the GPU
+## Install the desktop app
+
+Download the macOS Intel ZIP from [Releases](https://github.com/GeekAudio/Strata/releases),
+extract it, and move `Strata.app` to Applications. The app includes the
+tokenizer and starts a local chat server at `127.0.0.1:8097`. Copy the two
+model files listed below to `~/Library/Caches/GeekAudio/Strata/Qwen4-35B-A3B/`
+before sending a message. The app uses the system language when available.
+Change the chat language from **About → Settings → Language**.
+
+## Install the command-line engine and check the GPU
 
 Extract the ZIP and run `bash install.sh` from the extracted directory.
 The installer verifies the file digests, leaves other Strata installs in
@@ -55,10 +64,16 @@ export NVK_CUDA_HOST_CXX="$(xcrun --find clang++)"
 
 此版本通过 Hackintosh CUDA 在 Intel macOS 上运行 Strata 的 Qwen4 引擎。
 已验证的设备为 macOS 26.7.4 上的 RTX 3080 10 GB（`sm_86`）。
-压缩包内含命令行引擎、CUDA 运行库和安装脚本。运行需要可用的 NVIDIA
-macOS 驱动及 NVK renderer。二进制使用临时签名。
+发布提供 macOS 26 Intel 桌面应用和命令行引擎。两者均需要可用的 NVIDIA
+macOS 驱动及 NVK renderer，二进制使用临时签名。
 
-解压后在压缩包目录执行 `bash install.sh`。安装脚本验证文件摘要，并创建
+从 [Releases](https://github.com/GeekAudio/Strata/releases) 下载 macOS Intel
+桌面包，解压后将 `Strata.app` 移到「应用程序」。应用内含分词器，并在
+`127.0.0.1:8097` 启动本地聊天服务。首次发送消息前，将下方的两份模型
+文件放到 `~/Library/Caches/GeekAudio/Strata/Qwen4-35B-A3B/`。界面默认
+跟随系统语言，也可从「关于 → 设置 → 语言」手动切换。
+
+命令行包解压后，在压缩包目录执行 `bash install.sh`。安装脚本验证文件摘要，并创建
 `~/.local/bin/strata-nvk`。执行 `~/.local/bin/strata-nvk --device 0 --mtp-q4-selftest`
 可在 RTX 上验证 Q4 MTP 矩阵向量乘法。GDN 与稀疏注意力也已对照 CPU FP64
 参考通过。稀疏注意力的 320 项索引选择全部一致。GDN 预填充使用 GPU 窗口内核。

@@ -1822,8 +1822,10 @@ $("scrim").onclick = () => openDrawer(false);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("drawer").dataset.open === "true") openDrawer(false); });
 
 // ------------------------------------------------------------------ language (serve/web/i18n.js)
-// The user's own choice, kept in this browser: English until they pick another. /?lang=de shows one for this visit only.
-const urlLang = new URLSearchParams(location.search).get("lang");
+// The saved choice wins over the desktop's default. /?lang=de previews a language for this visit.
+const languageParams = new URLSearchParams(location.search);
+const urlLang = languageParams.get("lang");
+const systemLang = languageParams.get("systemLang") || "en";
 $("lang").innerHTML = StrataI18n.LANGUAGES.map(([code, name]) => `<option value="${esc(code)}">${esc(name)}</option>`).join("");
 function showLanguage() {
   $("lang").value = StrataI18n.lang;
@@ -1842,7 +1844,7 @@ $("lang").onchange = async () => {
 
 // ------------------------------------------------------------------ start
 async function start() {
-  await StrataI18n.setLanguage(urlLang || store.get("lang", "en"));
+  await StrataI18n.setLanguage(urlLang || store.get("lang", systemLang));
   $("lang").value = StrataI18n.lang;
   renderEmptyChat();
   initChats();

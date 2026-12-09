@@ -541,7 +541,15 @@ int main(int argc, char** argv) {
     cudaSetDevice(o.device);
     bool integrated = false;
     free0 = q4_free_device_bytes(o.device, &total0, &integrated);
+#if defined(STRATA_USE_NVK_CUDA)
+    if (o.elastic == 1) {
+        std::fprintf(stderr, "The NVK CUDA backend uses separate bounded expert allocations. Use --elastic auto, kv, or off.\n");
+        return 2;
+    }
+    const int el_mode = std::max(0, o.elastic);
+#else
     const int el_mode = o.elastic >= 0 ? o.elastic : ((!integrated && strata::core::vmm_available()) ? 1 : 0);   // auto: the elastic tier wherever the driver can map virtual memory
+#endif
     void* ballast = nullptr;   // --vram-cap-mib: the card looks like N MiB (everything below sees the real free memory)
     if (o.vram_cap_mib > 0 && free0 > (static_cast<uint64_t>(o.vram_cap_mib) << 20)) {
         const uint64_t hold = free0 - (static_cast<uint64_t>(o.vram_cap_mib) << 20);

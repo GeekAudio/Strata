@@ -3,8 +3,8 @@
 This build runs the Qwen4 engine on Intel macOS through Hackintosh CUDA.
 The tested GPU is a GeForce RTX 3080 10 GB (`sm_86`), using macOS 26.7.4.
 The release offers a desktop app and a command-line engine for macOS 26.
-Both need a working NVIDIA macOS driver and its NVK renderer. The Intel
-builds use ad-hoc signatures.
+Both need a working NVIDIA macOS driver. The packages include the
+`sm_86` NVK renderer from Hackintosh CUDA v0.2.8 and use ad-hoc signatures.
 
 ## Install the desktop app
 
@@ -20,8 +20,8 @@ Change the chat language from **About → Settings → Language**.
 Extract the ZIP and run `bash install.sh` from the extracted directory.
 The installer verifies the file digests, leaves other Strata installs in
 place, and creates the command `~/.local/bin/strata-nvk`. The launcher
-uses the renderer from an installed Hackintosh CUDA SDK if available.
-Set `CUDA_VK_ICD_LIBRARY` to select a different compatible renderer.
+uses the packaged renderer. Set `CUDA_VK_ICD_LIBRARY` to select a
+different compatible renderer for that process.
 
 ```sh
 ~/.local/bin/strata-nvk --version
@@ -44,11 +44,14 @@ published SHA-256 checksums and used for a full local model run.
 
 ## RTX 3080 results
 
-The installed desktop app generated Chinese answers using CUDA at
-5.2–5.7 tokens/s across three requests (65–96 generated tokens per request,
-2,048-token context, no speculative decoding). Prompt processing ran at
-42.4–47.3 tokens/s. The GPU reached 100% utilization during generation.
-The engine keeps part of the MoE experts in system memory. On drivers
+With the packaged renderer and the per-query sparse-attention scorer,
+the Compact model decoded at 30.3–35.7 tokens/s in command-line tests, up from about
+5.4 tokens/s with the older renderer. Both runs used the same RTX 3080 and 2,048-token context.
+All 48 generated greedy token IDs matched. Automatic expert placement
+uses up to 1.5 GiB of VRAM for experts to stay within the BAR1 mapping
+budget. Other experts are read from pinned system memory.
+
+On drivers
 that expose only the NVAccel graphics memory counter, the Monitor labels
 it as graphics VRAM and the About page shows the engine's expert counts
 for VRAM and system memory.
@@ -76,7 +79,8 @@ export NVK_CUDA_HOST_CXX="$(xcrun --find clang++)"
 此版本通过 Hackintosh CUDA 在 Intel macOS 上运行 Strata 的 Qwen4 引擎。
 已验证的设备为 macOS 26.7.4 上的 RTX 3080 10 GB（`sm_86`）。
 发布提供 macOS 26 Intel 桌面应用和命令行引擎。两者均需要可用的 NVIDIA
-macOS 驱动及 NVK renderer，二进制使用临时签名。
+macOS 驱动。安装包自带 Hackintosh CUDA v0.2.8 的 `sm_86` NVK
+renderer，二进制使用临时签名。
 
 从 [Releases](https://github.com/GeekAudio/Strata/releases) 下载 macOS Intel
 桌面包，解压后将 `Strata.app` 移到「应用程序」。应用内含分词器，并在
@@ -93,8 +97,10 @@ Compact 主模型与必需的 PLE 文件合计约 23 GB，可从
 [Strata 模型仓库](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
 取得。两份文件均通过官方 SHA-256 校验，并已用于完整模型推理。
 
-本机桌面版通过 RTX 3080 CUDA 生成中文回答。三次测试的生成速度为
-5.2–5.7 token/s（每次生成 65–96 个 token，上下文 2048，推测解码关闭），
-提示词处理速度为 42.4–47.3 token/s，生成期间 GPU 利用率最高达到 100%。
-部分 MoE 专家权重放在系统内存。驱动只提供 NVAccel 图形显存计数时，
+打包版使用更新的 NVK renderer 和逐查询稀疏注意力评分。在同一张 RTX 3080
+上、2048 token 上下文中，Compact 模型的命令行实测生成速度从约 5.4 提升到 30.3–35.7 token/s，
+两次生成的 48 个贪心采样 token ID 完全一致。专家权重自动使用最多 1.5 GiB
+显存，以留出 BAR1 映射空间。其余专家权重从锁页系统内存读取。
+
+驱动只提供 NVAccel 图形显存计数时，
 监控页会标明读数口径。关于页会分别显示驻留显存和系统内存的专家数量。

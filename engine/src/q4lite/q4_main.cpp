@@ -669,6 +669,12 @@ int main(int argc, char** argv) {
         const uint64_t reserve = o.vram_reserve_mb * (1ull << 20);   // CUDA graphs, driver workspace, fragmentation (and the desktop on a display card)
         ExpertPlan plan;
         plan.vram_budget = freeb > reserve ? freeb - reserve : 0;
+#if defined(STRATA_USE_NVK_CUDA)
+        // The runtime maps each device allocation through BAR1. Free VRAM overstates
+        // the space available to map expert weights alongside the trunk and state.
+        constexpr uint64_t kAutoExpertBudget = 1536ull << 20;
+        plan.vram_budget = std::min(plan.vram_budget, kAutoExpertBudget);
+#endif
         if (o.vram_budget_gb >= 0.0) plan.vram_budget = static_cast<uint64_t>(o.vram_budget_gb * 1073741824.0);
         plan.vram_frac = o.expert_frac;
         std::string how = "expert id order";

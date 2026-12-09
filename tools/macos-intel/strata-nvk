@@ -3,8 +3,11 @@ set -euo pipefail
 
 bin_dir=$(dirname "$(realpath "$0")")
 if [[ -z ${CUDA_VK_ICD_LIBRARY:-} ]]; then
+    bundled_renderer="$bin_dir/../lib/libvulkan_nouveau.dylib"
     installed_renderer="$HOME/Library/Application Support/GeekAudio/NVK-CUDA-SDK/current/renderer/libvulkan_nouveau.dylib"
-    if [[ -r "$installed_renderer" ]]; then
+    if [[ -r "$bundled_renderer" ]]; then
+        export CUDA_VK_ICD_LIBRARY="$bundled_renderer"
+    elif [[ -r "$installed_renderer" ]]; then
         export CUDA_VK_ICD_LIBRARY="$installed_renderer"
     fi
 fi

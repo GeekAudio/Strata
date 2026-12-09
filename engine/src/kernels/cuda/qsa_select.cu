@@ -2675,7 +2675,16 @@ __global__ void __launch_bounds__(CL_T) block_topk_cluster_kernel(const float* _
 }
 #endif  // !__HIPCC__
 bool scores_multi_on() {
-    static const bool on = [] { const char* v = std::getenv("STRATA_SCORES_MULTI"); return v == nullptr || std::atoi(v) != 0; }();
+    static const bool on = [] {
+        if (const char* value = std::getenv("STRATA_SCORES_MULTI")) return std::atoi(value) != 0;
+#if defined(STRATA_USE_NVK_CUDA)
+        // The NVK cubin path can time out on the multi-query scorer during decode warm-up.
+        // The per-query scorer preserves the same scores and top-k selection.
+        return false;
+#else
+        return true;
+#endif
+    }();
     return on;
 }
 // STRATA_QSA_EARLY_EXIT=0 keeps the old staging (every CTA loads the queries first); the scores are the same bits

@@ -79,9 +79,14 @@ class NvkReader:
                         return value
             return None
 
+        mem_used = stat("VRAM Used Bytes", "Used VRAM (Bytes)")
+        graphics_only = mem_used is None
+        if graphics_only:
+            mem_used = stat("inUseVidMemoryBytes")
         return {
             "mem_total": self.vram_total,
-            "mem_used": stat("VRAM Used Bytes", "Used VRAM (Bytes)", "inUseVidMemoryBytes"),
+            "mem_used": mem_used,
+            "mem_used_scope": "graphics" if graphics_only and mem_used is not None else None,
             "util": stat("GPU Core Utilization %", "Device Utilization %"),
             "temp": stat("GPU Temperature(C)", "Temperature(C)"),
             "power": stat("GPU Power(W)", "GPU Board Power(W)"),

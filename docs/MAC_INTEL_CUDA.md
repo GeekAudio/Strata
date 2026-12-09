@@ -39,8 +39,19 @@ for the CUDA compatibility runtime.
 The Compact model uses `Qwen4-35B-A3B-Compact.strata` and
 `Qwen4-35B-A3B-PLE-Q4.gguf`, available from the
 [Strata model repository](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata).
-The files total about 23 GB. The GPU kernel tests use generated weights.
-Full pretrained generation is a separate hardware test.
+The files total about 23 GB. Both files were verified against their
+published SHA-256 checksums and used for a full local model run.
+
+## RTX 3080 results
+
+The installed desktop app generated Chinese answers using CUDA at
+5.2–5.7 tokens/s across three requests (65–96 generated tokens per request,
+2,048-token context, no speculative decoding). Prompt processing ran at
+42.4–47.3 tokens/s. The GPU reached 100% utilization during generation.
+The engine keeps part of the MoE experts in system memory. On drivers
+that expose only the NVAccel graphics memory counter, the Monitor labels
+it as graphics VRAM and the About page shows the engine's expert counts
+for VRAM and system memory.
 
 ## Build from source
 
@@ -80,4 +91,10 @@ macOS 驱动及 NVK renderer，二进制使用临时签名。
 
 Compact 主模型与必需的 PLE 文件合计约 23 GB，可从
 [Strata 模型仓库](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
-取得。GPU 内核测试使用生成权重。完整预训练模型生成需要单独实测。
+取得。两份文件均通过官方 SHA-256 校验，并已用于完整模型推理。
+
+本机桌面版通过 RTX 3080 CUDA 生成中文回答。三次测试的生成速度为
+5.2–5.7 token/s（每次生成 65–96 个 token，上下文 2048，推测解码关闭），
+提示词处理速度为 42.4–47.3 token/s，生成期间 GPU 利用率最高达到 100%。
+部分 MoE 专家权重放在系统内存。驱动只提供 NVAccel 图形显存计数时，
+监控页会标明读数口径。关于页会分别显示驻留显存和系统内存的专家数量。

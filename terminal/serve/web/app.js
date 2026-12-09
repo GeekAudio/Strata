@@ -662,8 +662,12 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
   setMetric("gpu", hw.gpu_util == null ? null : fmt(hw.gpu_util), "%",
             multi ? per((g) => (g.util == null ? "–" : `${fmt(g.util)}%`)) : st.gpu_name || (st.gpu_note ? tr("monitor.unavailable", "not available") : ""));
   spark("sp-gpu", h.gpu_util, 100);
+  const graphicsVram = hw.gpu_mem_used_scope === "graphics";
+  $("metric-label-vram").textContent = graphicsVram
+    ? tr("monitor.graphicsVram", "Graphics VRAM") : tr("monitor.metric.vram", "VRAM");
   setMetric("vram", hw.gpu_mem_used == null ? null : gb(hw.gpu_mem_used), hw.gpu_mem_total ? `/ ${gb(hw.gpu_mem_total, 0)} GB` : "GB",
             multi ? per((g) => (g.mem_used == null ? "–" : `${gb(g.mem_used)} GB`))
+                  : graphicsVram ? tr("monitor.graphicsVramScope", "Driver graphics counter; CUDA allocations are separate")
                   : eng.expert_slots ? `${fmt(eng.expert_slots)} experts cached` : (st.gpu_note ? tr("monitor.unavailable", "not available") : ""));
   spark("sp-vram", h.gpu_mem_used, hw.gpu_mem_total);
   // #5457: a card the server cannot read (a Mac has no temperature or power without root and no PCIe link; a Windows AMD card)
@@ -807,7 +811,9 @@ function renderAbout(eng, hw, st) {
     [tr("about.engine", "Engine"), eng.version ? `v${eng.version}` : tr("about.sourceBuild", "built from source")],
     [tr("about.context", "Context"), eng.max_context ? tr("about.tokens", "{n} tokens", {n: fmt(eng.max_context)}) : null],
     [tr("about.kvCache", "KV cache"), kv ? `${kv}${eng.kv_resident ? `, streamed: ${fmt(eng.kv_resident)} positions per layer in VRAM, the rest in RAM` : ", all in VRAM"}` : null],
-    [tr("about.vramExperts", "Experts in VRAM"), eng.expert_slots ? `${fmt(eng.expert_slots)} (${gb((eng.expert_cache_mib || 0) * 1048576)} GB)` : null],
+    [tr("about.vramExperts", "Experts in VRAM"), eng.expert_slots ? `${fmt(eng.expert_slots)} (${gb((eng.expert_cache_mib || 0) * 1048576)} GB)`
+      : eng.vram_experts == null ? null : fmt(eng.vram_experts)],
+    [tr("about.hostExperts", "Experts in system memory"), eng.host_experts == null ? null : fmt(eng.host_experts)],
     // #5080: the MTP line only when the MTP is the drafter (eng.drafting, strata_control/drafting.py engine_info; an engine too old to say had only the MTP)
     [tr("about.speculation", "Speculation"), eng.spec && (eng.drafting == null || eng.drafting === "mtp") ? `MTP drafts up to ${Math.max(0, (eng.mtp_max || eng.spec) - 1)} tokens${eng.lookup ? ", prompt lookup on" : ""}` : null],
     [tr("about.images", "Images"), eng.images ? tr("about.enable", "on") : tr("about.disable", "off")],

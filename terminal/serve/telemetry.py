@@ -1806,6 +1806,8 @@ class Telemetry:
                 for k in ("mem_used", "mem_total", "power", "power_limit", "pcie_rx_mb", "pcie_tx_mb"):
                     v = vals(k)
                     g[k] = sum(v) if v else None
+                if any(r.get("mem_used_scope") == "graphics" for _, r in reads):
+                    g["mem_used_scope"] = "graphics"
                 u = vals("util")
                 g["util"] = sum(u) / len(u) if u else None
                 t = vals("temp")

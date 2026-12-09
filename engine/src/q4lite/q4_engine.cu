@@ -47,7 +47,7 @@ bool dalloc(T** p, size_t n, const char* what, std::string& err) {
     return cu_ok(cudaMalloc(reinterpret_cast<void**>(p), n * sizeof(T)), what, err);
 }
 
-#if !defined(STRATA_USE_HIP) && defined(CUDART_VERSION) && CUDART_VERSION >= 12040
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_USE_NVK_CUDA) && defined(CUDART_VERSION) && CUDART_VERSION >= 12040
 // Zero-Doorbell device loop controller for cudaGraphConditionalHandle WHILE loop.
 // state[5]: {0: n_emitted, 1: n_rounds, 2: total_accepted, 3: next_anchor, 4: hit_eos}
 // params[4]: {0: max_new, 1: max_iters, 2: n_stop, 3: max_ctx}
@@ -1705,7 +1705,7 @@ bool Q4Engine::forward(const int* ids, int N, int n_logits, std::vector<float>* 
                 if (ok) ok = cu_ok(cudaGraphLaunch(I.gtree[tkey], s), "tree graph launch", err);
             }
         } else {
-#if !defined(STRATA_USE_HIP) && defined(CUDART_VERSION) && CUDART_VERSION >= 12040
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_USE_NVK_CUDA) && defined(CUDART_VERSION) && CUDART_VERSION >= 12040
             // Zero-Doorbell cudaGraphConditionalHandle WHILE loop (when !has_ple && bw::cond_loop_on)
             const int need_cap = std::max(I.cond_max_new + 32, 256);
             if (I.cond_out_cap < need_cap) {

@@ -951,7 +951,9 @@ __device__ __forceinline__ void tc_body(uint8_t* smem, const uint8_t* wbase, int
                                         const __half* __restrict__ xl, const __half* __restrict__ xm, const float* __restrict__ xs, float* __restrict__ out, int out_stride, const uint32_t* __restrict__ e8p) {
     constexpr int SB = TcStage<C>::kBytes, NQ = TN / 16;
     auto pair_of = [&](int tk) { return pairs ? pairs[tk] : tok0 + tk; };
-    uint8_t* stg[2] = {smem, smem + SB};
+    uint8_t* stg[2];
+    stg[0] = smem;
+    stg[1] = smem + SB;
     __half* Ws = reinterpret_cast<__half*>(smem + 2 * SB);
     __half* Xh = Ws + kTcM * kTcLd;
     __half* Xl = Xh + TN * kTcLd;

@@ -3657,7 +3657,7 @@ static bool topk_active_turing_device() {
 
 bool qsa_block_topk_cluster(const float* scores, const int32_t* steps, int64_t nq, int64_t max_blocks, int64_t cap,
                             const QsaShapes& s, int32_t* ids, void* stream) {
-#if defined(__HIPCC__)
+#if defined(__HIPCC__) || defined(STRATA_USE_NVK_CUDA)
     (void) scores; (void) steps; (void) nq; (void) max_blocks; (void) cap; (void) s; (void) ids; (void) stream;
     return false;
 #else

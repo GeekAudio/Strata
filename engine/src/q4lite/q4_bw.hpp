@@ -630,7 +630,7 @@ __device__ __forceinline__ void sm120a_mma_mxf4nvf4_m16n8k64(
 // Pin hot GDN state / KV / drafter region in Blackwell's 48/72/96 MB L2 cache via cudaAccessPolicyWindow.
 // Pure caching hint (0.0 ULP change -> safe in both EXACT and FAST modes).
 inline cudaError_t configure_blackwell_l2_window(cudaStream_t stream, void* base_ptr, size_t num_bytes, int dev = -1) {
-#if defined(STRATA_USE_HIP)
+#if defined(STRATA_USE_HIP) || defined(STRATA_USE_NVK_CUDA)
     (void)stream; (void)base_ptr; (void)num_bytes; (void)dev;
     return cudaSuccess;
 #else

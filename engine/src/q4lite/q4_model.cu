@@ -9,6 +9,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+
+#if defined(STRATA_USE_NVK_CUDA)
+#include <cuda.h>
+extern "C" CUresult nvkCudaDeviceGetMaxAllocationSize(size_t*, CUdevice);
+#endif
 
 namespace strata::q4lite {
 
@@ -25,33 +31,53 @@ struct LoaderImpl {
     const LoadOptions& opt;
     std::string& err;
     bool dry = true;
+    size_t block_limit = std::numeric_limits<size_t>::max();
+    size_t block_index = 0;
     size_t cursor = 0;
+    std::vector<size_t> block_sizes{0};
     uint8_t* stage = nullptr;
     uint64_t verify_fail = 0;
 
     LoaderImpl(GpuModel& mm, const Q4File& ff, const LoadOptions& o, std::string& e) : m(mm), f(ff), opt(o), err(e) {}
 
-    size_t slot(size_t bytes) { const size_t at = cursor; cursor += align_up(bytes); return at; }
-    const uint8_t* dev(size_t at) const { return dry ? nullptr : m.arena_ + at; }
+    // Keep each tensor contiguous while splitting the trunk at tensor boundaries.
+    bool slot(size_t bytes, uint8_t*& destination) {
+        if (bytes > std::numeric_limits<size_t>::max() - (kAlign - 1) ||
+            align_up(bytes) > block_limit) {
+            err = "trunk tensor exceeds the device allocation limit";
+            return false;
+        }
+        const size_t span = align_up(bytes);
+        if (span > block_limit - cursor) {
+            ++block_index;
+            cursor = 0;
+            if (dry) block_sizes.push_back(0);
+        }
+        destination = dry ? nullptr : m.trunk_blocks_[block_index] + cursor;
+        cursor += span;
+        if (dry) block_sizes[block_index] = cursor;
+        return true;
+    }
 
-    bool put_bytes(size_t at, const void* host, size_t n) {
+    bool put_bytes(uint8_t* dst, const void* host, size_t n) {
         if (dry) return true;
-        cudaError_t e = cudaMemcpy(m.arena_ + at, host, n, cudaMemcpyHostToDevice);
+        cudaError_t e = cudaMemcpy(dst, host, n, cudaMemcpyHostToDevice);
         if (e != cudaSuccess) { err = cuda_err(e, "cudaMemcpy H2D"); return false; }
         return true;
     }
 
-    bool upload_raw(const TensorInfo& t, int section, size_t at) {
+    bool upload_raw(const TensorInfo& t, int section, uint8_t* dst) {
         if (dry) return true;
         const uint64_t base = f.section_offset(section) + t.off;
         for (uint64_t done = 0; done < t.bytes; done += kStage) {
             const size_t n = static_cast<size_t>(std::min<uint64_t>(kStage, t.bytes - done));
             if (!f.reader().read_at(base + done, stage, n, err)) return false;
-            cudaError_t e = cudaMemcpy(m.arena_ + at + done, stage, n, cudaMemcpyHostToDevice);
+            cudaError_t e = cudaMemcpy(dst + done, stage, n, cudaMemcpyHostToDevice);
             if (e != cudaSuccess) { err = cuda_err(e, "cudaMemcpy H2D"); return false; }
             if (opt.verify_upload) {
                 std::vector<uint8_t> back(n);
-                cudaMemcpy(back.data(), m.arena_ + at + done, n, cudaMemcpyDeviceToHost);
+                e = cudaMemcpy(back.data(), dst + done, n, cudaMemcpyDeviceToHost);
+                if (e != cudaSuccess) { err = cuda_err(e, "cudaMemcpy D2H"); return false; }
                 if (std::memcmp(back.data(), stage, n) != 0) ++verify_fail;
             }
         }
@@ -85,9 +111,9 @@ struct LoaderImpl {
         if (cols % 256) { err = "tensor " + name + ": cols not a multiple of 256"; return false; }
         const int code = ling32::fmt_sk_code(t->fmt);
         if (t->bytes != static_cast<uint64_t>(rows) * (cols / 256) * sk_bytes(code)) { err = "tensor " + name + ": byte count"; return false; }
-        const size_t at = slot(t->bytes);
-        if (!upload_raw(*t, 1, at)) return false;
-        out.p = dev(at);
+        uint8_t* dst = nullptr;
+        if (!slot(t->bytes, dst) || !upload_raw(*t, 1, dst)) return false;
+        out.p = dst;
         out.code = code;
         out.rows = rows;
         out.cols = cols;
@@ -100,12 +126,13 @@ struct LoaderImpl {
         const TensorInfo* t = find(name);
         if (!t) return false;
         if (t->numel() != numel) { err = "tensor " + name + " has " + std::to_string(t->numel()) + " elements, expected " + std::to_string(numel); return false; }
-        const size_t at = slot(static_cast<size_t>(numel) * 4);
+        uint8_t* dst = nullptr;
+        if (!slot(static_cast<size_t>(numel) * sizeof(float), dst)) return false;
         if (!dry) {
             std::vector<float> v;
-            if (!f.read_float(*t, 1, v, err) || !put_bytes(at, v.data(), v.size() * 4)) return false;
+            if (!f.read_float(*t, 1, v, err) || !put_bytes(dst, v.data(), v.size() * sizeof(float))) return false;
         }
-        out = reinterpret_cast<const float*>(dev(at));
+        out = reinterpret_cast<const float*>(dst);
         m.trunk_bytes += static_cast<uint64_t>(numel) * 4;
         return true;
     }
@@ -210,28 +237,40 @@ bool GpuModel::load(const Q4File& f, const LoadOptions& opt, std::string& err) {
     if (cudaSetDevice(opt.device) != cudaSuccess) { err = "cudaSetDevice failed"; return false; }
     device_ = opt.device;
     LoaderImpl L(*this, f, opt, err);
-    // pass 1: size
-    L.dry = true;
+#if defined(STRATA_USE_NVK_CUDA)
+    size_t limit = 0;
+    if (nvkCudaDeviceGetMaxAllocationSize(&limit, device_) == CUDA_SUCCESS && limit > 0)
+        L.block_limit = limit;
+#endif
+    // Pass 1 plans the offsets used again when the tensors are uploaded.
     if (!L.trunk()) return false;
-    arena_size_ = align_up(L.cursor);
+    size_t arena_size = 0;
+    for (size_t bytes : L.block_sizes) arena_size += bytes;
     trunk_bytes = 0;
     layers.clear();
     size_t freeb = 0, totalb = 0;
     freeb = static_cast<size_t>(q4_free_device_bytes(device_, nullptr)); (void)totalb;
-    const uint64_t need = arena_size_ + (opt.load_experts ? f.section_bytes(4) : 0) + opt.reserve_bytes;
+    const uint64_t need = arena_size + (opt.load_experts ? f.section_bytes(4) : 0) + opt.reserve_bytes;
     if (need > freeb) {
-        err = "not enough device memory: need " + std::to_string(need >> 20) + " MiB (trunk " + std::to_string(arena_size_ >> 20) + " + experts " +
+        err = "not enough device memory: need " + std::to_string(need >> 20) + " MiB (trunk " + std::to_string(arena_size >> 20) + " + experts " +
               std::to_string((opt.load_experts ? f.section_bytes(4) : 0) >> 20) + " + reserve), free " + std::to_string(freeb >> 20) + " MiB";
         return false;
     }
-    cudaError_t e = cudaMalloc(reinterpret_cast<void**>(&arena_), arena_size_);
-    if (e != cudaSuccess) { err = cuda_err(e, "cudaMalloc (trunk arena)"); return false; }
+    trunk_blocks_.resize(L.block_sizes.size(), nullptr);
+    for (size_t i = 0; i < L.block_sizes.size(); ++i) {
+        const cudaError_t status = cudaMalloc(reinterpret_cast<void**>(&trunk_blocks_[i]), L.block_sizes[i]);
+        if (status != cudaSuccess) {
+            err = cuda_err(status, "cudaMalloc (trunk block " + std::to_string(i) + ")");
+            release();
+            return false;
+        }
+    }
     void* st = nullptr;
-    e = cudaMallocHost(&st, kStage);
+    cudaError_t e = cudaMallocHost(&st, kStage);
     if (e != cudaSuccess) { err = cuda_err(e, "cudaMallocHost (stage)"); return false; }
     L.stage = static_cast<uint8_t*>(st);
     L.dry = false;
-    L.cursor = 0;
+    L.block_index = L.cursor = 0;
     if (!L.trunk()) { cudaFreeHost(st); return false; }
     if (L.verify_fail) { err = std::to_string(L.verify_fail) + " tensor chunks differ after upload"; cudaFreeHost(st); return false; }
 
@@ -394,7 +433,8 @@ void GpuModel::release() {
     ple_seed_rows = ple_seed_row_bytes = ple_seed_head_dim = 0;
     ple_seed_ids.clear();
     ple_seed_order.clear();
-    if (arena_) cudaFree(arena_);
+    for (auto* block : trunk_blocks_) if (block) cudaFree(block);
+    trunk_blocks_.clear();
     if (sec4_) cudaFree(sec4_);
     if (d_experts) cudaFree(d_experts);
     if (slab_tab_) cudaFree(const_cast<uint8_t**>(slab_tab_));
@@ -407,7 +447,7 @@ void GpuModel::release() {
     expert_in_vram.clear();
     rdna23_host_slabs.clear();
     rdna23_vram_slabs.clear();
-    arena_ = sec4_ = nullptr;
+    sec4_ = nullptr;
     d_experts = nullptr;
     slab_tab_ = nullptr;
     vram_slab_tab_ = nullptr;

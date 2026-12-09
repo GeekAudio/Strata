@@ -182,8 +182,7 @@ public:
     std::string report() const;
 
 private:
-    uint8_t* arena_ = nullptr;
-    size_t arena_size_ = 0;
+    std::vector<uint8_t*> trunk_blocks_;
     uint8_t* sec4_ = nullptr;
     uint8_t* h_embed_buf_ = nullptr;
     uint8_t* h_sec4_ = nullptr;        // pinned host block of the experts that do not fit the card (load_experts)

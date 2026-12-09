@@ -104,7 +104,9 @@ k_bw_dense_qp(const int8_t* __restrict__ qp, const float* __restrict__ ep,
 #else
     constexpr int NQ = TN / 16;
     extern __shared__ __align__(128) uint8_t smem[];
-    uint8_t* Ws[2] = { smem, smem + kBwM * kBwLd };
+    uint8_t* Ws[2];
+    Ws[0] = smem;
+    Ws[1] = smem + kBwM * kBwLd;
     uint8_t* X1 = smem + 2 * kBwM * kBwLd;
     uint8_t* X2 = X1 + TN * kBwLd;
     float*   Sx = reinterpret_cast<float*>(X1 + NS * TN * kBwLd);

@@ -215,7 +215,10 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
                                                                      int nk_valid, int first, float scale) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 750
     extern __shared__ __align__(16) unsigned char smem_raw[];
-    __half* Ksh[2] = {reinterpret_cast<__half*>(smem_raw), reinterpret_cast<__half*>(smem_raw + kStageBytes)};
+    // Keep shared-memory addresses out of Clang constant array initializers.
+    __half* Ksh[2];
+    Ksh[0] = reinterpret_cast<__half*>(smem_raw);
+    Ksh[1] = reinterpret_cast<__half*>(smem_raw + kStageBytes);
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5, g = lane >> 2, tq = lane & 3;
     const int h = blockIdx.y, row0 = blockIdx.x * 16 * WARPS;
     if (row0 >= N) return;

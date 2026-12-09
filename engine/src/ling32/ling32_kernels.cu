@@ -217,7 +217,9 @@ __global__ void __launch_bounds__(128) gemm_sk_tc_kernel(const uint8_t* __restri
     constexpr int SB = Stage<CODE>::kBytes;
     constexpr bool kOneStage = ONE;
     constexpr int NST = kOneStage ? 1 : Stage<CODE>::kStages;
-    uint8_t* stg[2] = {smem, smem + (NST - 1) * SB};
+    uint8_t* stg[2];
+    stg[0] = smem;
+    stg[1] = smem + (NST - 1) * SB;
     __half* Ws = reinterpret_cast<__half*>(smem + NST * SB);
     __half* Xh = Ws + kTcM * kTcLd;
     __half* Xl = Xh + kTcN * kTcLd;

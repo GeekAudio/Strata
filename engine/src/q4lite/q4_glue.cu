@@ -1,6 +1,7 @@
 // src/q4lite/q4_glue.cu - see q4_glue.hpp
 #include "q4_glue.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
@@ -337,7 +338,7 @@ __global__ void __launch_bounds__(kArgThr) k_argmax_par(const float* __restrict_
 }  // namespace
 
 void argmax_rows_par(const float* logits, int N, int V, int* out, int slot, cudaStream_t s) {
-    const int nb = min(kArgNb, max(1, (V + 4095) / 4096));
+    const int nb = std::min(kArgNb, std::max(1, (V + 4095) / 4096));
     const int per_block = (V + nb - 1) / nb;
     k_argmax_par<<<dim3(nb, N), kArgThr, 0, s>>>(logits, V, per_block, out, slot);
 }

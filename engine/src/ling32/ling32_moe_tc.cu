@@ -86,7 +86,9 @@ __device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K,
     constexpr int SB = Stage<CODE>::kBytes;
     constexpr bool kOne = ONE;   // one weight stage: three blocks of a TN = 32 tile fit the 100 KB of an SM (two stages: two); the launcher picks by the measured occupancy (prefer_one_stage)
     constexpr int NST = kOne ? 1 : Stage<CODE>::kStages;
-    uint8_t* stg[2] = {smem, smem + (NST - 1) * SB};
+    uint8_t* stg[2];
+    stg[0] = smem;
+    stg[1] = smem + (NST - 1) * SB;
     __half* Ws = reinterpret_cast<__half*>(smem + NST * SB);
     __half* Xh = Ws + kTm * kLd;
     __half* Xl = Xh + TN * kLd;

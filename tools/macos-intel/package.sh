@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# != 6 || ! "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nvk\.[0-9]+$ ]]; then
-    printf 'Usage: %s <version-nvk.revision> <sm_86 build dir> <sm_120 build dir> <CUDA SDK> <Hackintosh-cuda renderer target dir> <output dir>\n' "$0" >&2
+if [[ ( $# != 6 && $# != 7 ) || ! "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nvk\.[0-9]+$ ]]; then
+    printf 'Usage: %s <version-nvk.revision> <sm_86 build dir> <sm_120 build dir> <CUDA SDK> <Hackintosh-cuda renderer target dir> <output dir> [CUDA runtime ZIP]\n' "$0" >&2
     exit 64
 fi
 version=$1
@@ -11,11 +11,17 @@ build_sm120=$3
 sdk=$4
 renderer_target=$5
 dest=$6
+runtime_archive=${7:-}
 cmake_bin=${CMAKE_BIN:-cmake}
 repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 source_commit=$(git -C "$repo" rev-parse HEAD)
-sdk_commit=$(sed -n 's/^source_commit=//p' "$sdk/VERSION")
-[[ "$sdk_commit" =~ ^[0-9a-f]{40}$ ]]
+engine_sdk_commit=$(sed -n 's/^source_commit=//p' "$sdk/VERSION")
+[[ "$engine_sdk_commit" =~ ^[0-9a-f]{40}$ ]]
+runtime_commit=e555ef55a9b2dece35c23143d25cb59c814c9aba
+runtime_name=Strata-nvk.6-RTX5060-Retest
+runtime_archive_sha=82341753b1a2310bab83ce6297698dc929afd67c45661a61709b0ec460c263ec
+cuda_runtime_sha=f3e1a854f761419444a450679fa9f58da1234b304584ea7979900cc6d0f760a3
+cudart_runtime_sha=e63a98c622858ce929abb23875e969c98076f5fbdf058fe33017fff4336ee468
 grep -Fxq 'Q4LITE_CUDA_ARCH:STRING=86' "$build_sm86/CMakeCache.txt"
 grep -Fxq 'Q4LITE_CUDA_ARCH:STRING=120' "$build_sm120/CMakeCache.txt"
 for build in "$build_sm86" "$build_sm120"; do
@@ -40,6 +46,30 @@ trap 'rm -rf -- "$stage"' EXIT
 dirname="Strata-$version"
 out="$stage/$dirname"
 mkdir -p "$out/bin" "$out/lib" "$out/licenses"
+# Use the exact CUDA libraries tested with both native engines. The engine
+# build SDK still provides the compiler tools and headers.
+if [[ -z "$runtime_archive" ]]; then
+    runtime_archive="$stage/$runtime_name.zip"
+    curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+        "https://github.com/GeekAudio/Strata/releases/download/v0.2.29-nvk.6/$runtime_name.zip" \
+        -o "$runtime_archive"
+fi
+if [[ $(shasum -a 256 <"$runtime_archive" | awk '{print $1}') != "$runtime_archive_sha" ]]; then
+    printf '%s\n' 'CUDA runtime ZIP does not match the verified RTX 5060 archive.' >&2
+    exit 1
+fi
+unzip -p "$runtime_archive" "$runtime_name/BUILD-IDENTITY" >"$stage/runtime-identity"
+grep -Fxq "cuda_sdk_base=$engine_sdk_commit" "$stage/runtime-identity"
+grep -Fxq "cuda_sdk_source_commit=$runtime_commit" "$stage/runtime-identity"
+for library in libcuda_nvk.dylib libcudart_nvk.dylib; do
+    unzip -p "$runtime_archive" "$runtime_name/lib/$library" >"$out/lib/$library"
+    chmod 755 "$out/lib/$library"
+done
+(
+    cd "$out/lib"
+    printf '%s  %s\n' "$cuda_runtime_sha" libcuda_nvk.dylib \
+        "$cudart_runtime_sha" libcudart_nvk.dylib | shasum -a 256 -c
+)
 "$cmake_bin" --install "$build_sm86" --prefix "$stage/sm_86"
 "$cmake_bin" --install "$build_sm120" --prefix "$stage/sm_120"
 for arch in 86 120; do
@@ -48,9 +78,8 @@ for arch in 86 120; do
     python3 "$repo/tools/macos-intel/verify-cubins.py" "$engine" "$arch"
 done
 xcrun clang -target x86_64-apple-macos26.0 -std=c11 -O2 -Wall -Wextra -Werror \
-    -I"$sdk/include" "$repo/tools/macos-intel/probe-device.c" "$sdk/bin/libcuda_nvk.dylib" \
+    -I"$sdk/include" "$repo/tools/macos-intel/probe-device.c" "$out/lib/libcuda_nvk.dylib" \
     -Wl,-rpath,@loader_path/../lib -o "$out/bin/strata-nvk-device"
-install -m 755 "$sdk/bin/libcuda_nvk.dylib" "$sdk/bin/libcudart_nvk.dylib" "$out/lib/"
 install -m 755 "$renderer/libvulkan_nouveau.dylib" "$out/lib/"
 install -d "$out/licenses/NVK"
 install -m 644 "$renderer/LICENSE.txt" "$renderer/nullmoth-v32-cuda.patch" \
@@ -67,7 +96,12 @@ install -m 644 "$repo/docs/MAC_INTEL_CUDA.md" "$out/README.md"
 printf '%s\n' "$version" >"$out/VERSION"
 {
     printf 'strata_source_commit=%s\n' "$source_commit"
-    printf 'cuda_sdk_source_commit=%s\n' "$sdk_commit"
+    printf 'cuda_sdk_source_commit=%s\n' "$runtime_commit"
+    printf 'cuda_engine_build_sdk_source_commit=%s\n' "$engine_sdk_commit"
+    printf 'cuda_runtime_archive_sha256=%s\n' "$runtime_archive_sha"
+    printf 'libcuda_nvk_sha256=%s\n' "$cuda_runtime_sha"
+    printf 'libcudart_nvk_sha256=%s\n' "$cudart_runtime_sha"
+    grep '^strata_cuda_va_guard_default=' "$stage/runtime-identity"
     printf 'renderer_release=Hackintosh-cuda-v0.2.8-sm_86\n'
     printf 'renderer_source_revision=%s\n' "$renderer_source"
     printf 'renderer_mesa_revision=%s\n' "$renderer_mesa"

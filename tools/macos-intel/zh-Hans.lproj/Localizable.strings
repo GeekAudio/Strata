@@ -9,3 +9,5 @@
 "Starting the local Strata server…" = "正在启动 Strata 本地服务…";
 "Strata could not start.\n%@" = "Strata 无法启动。\n%@";
 "The Strata server exited (%d).\nDetails: %@" = "Strata 服务已退出（%d）。\n日志位于 %@";
+"MTP Speculative Decoding" = "MTP 投机解码";
+"Restart Strata to apply the MTP setting." = "重新打开 Strata 后应用 MTP 设置。";

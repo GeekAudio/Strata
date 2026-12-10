@@ -20,6 +20,22 @@ model files listed below to `~/Library/Caches/GeekAudio/Strata/Qwen4-35B-A3B/`
 before sending a message. The app uses the system language when available.
 Change the chat language from **About → Settings → Language**.
 
+### Enable MTP draft decoding
+
+Place [the Qwen4 MTP draft file](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/main/Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata)
+next to the Compact model and name it `Qwen4-35B-A3B-MTP.strata`. In
+`Strata.app`, choose **Strata → MTP Speculative Decoding** and reopen
+the app. The test release uses one draft token per round. Plain decode
+is the default and remains available in the same menu. If the sidecar
+is missing or the available VRAM cannot hold it, the app uses plain
+decode.
+
+The command-line engine accepts the same draft file via
+`--mtp /path/to/Qwen4-35B-A3B-MTP.strata --spec 1`. Use the same model,
+context, prompt and output length for a comparison. The desktop service
+reports draft counts in `/v1/status` under `last_timings`, including
+`draft_n` and `draft_n_accepted` after a request.
+
 ## Install the command-line engine and check the GPU
 
 Extract the ZIP and run `bash install.sh` from the extracted directory.
@@ -120,6 +136,17 @@ v0.2.8 的 NVK 渲染库。二进制使用临时签名。
 `127.0.0.1:8097` 启动本地聊天服务。首次发送消息前，将下方的两份模型
 文件放到 `~/Library/Caches/GeekAudio/Strata/Qwen4-35B-A3B/`。界面默认
 跟随系统语言，也可从「关于 → 设置 → 语言」手动切换。
+
+### 启用 MTP 投机解码
+
+将 [Qwen4 草稿模型](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/main/Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata)
+放到 Compact 模型同目录，命名为 `Qwen4-35B-A3B-MTP.strata`。在菜单栏选择
+「Strata → MTP 投机解码」，然后重新打开应用。测试版本每轮尝试 1 个草稿 token。
+默认使用普通解码，可在同一菜单关闭 MTP。草稿文件缺失或可用显存不足时，应用使用普通解码。
+
+命令行可传入 `--mtp /path/to/Qwen4-35B-A3B-MTP.strata --spec 1`。
+对比时保持模型、上下文、提示词和生成长度一致。桌面端完成请求后，可从本地
+`/v1/status` 的 `last_timings` 查看草稿数 `draft_n` 和接受数 `draft_n_accepted`。
 
 命令行包解压后，在压缩包目录执行 `bash install.sh`。安装脚本验证文件摘要，并创建
 `~/.local/bin/strata-nvk`。可用 `~/.local/bin/strata-nvk --gpu-arch --device 0` 查看所选架构，

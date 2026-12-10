@@ -12,7 +12,25 @@
 @property NSTimer *timer;
 @end
 
+static NSString *const StrataMTPEnabledKey = @"StrataMTPEnabled";
+
 @implementation StrataApp
+
+- (BOOL)mtpEnabled {
+    NSString *override = NSProcessInfo.processInfo.environment[@"STRATA_DESKTOP_MTP"];
+    if ([override isEqualToString:@"1"]) return YES;
+    if ([override isEqualToString:@"0"]) return NO;
+    return [NSUserDefaults.standardUserDefaults boolForKey:StrataMTPEnabledKey];
+}
+
+- (void)toggleMTP:(NSMenuItem *)item {
+    BOOL enabled = item.state != NSControlStateValueOn;
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:StrataMTPEnabledKey];
+    item.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = NSLocalizedString(@"Restart Strata to apply the MTP setting.", nil);
+    [alert beginSheetModalForWindow:self.window completionHandler:nil];
+}
 
 - (void)showStatus:(NSString *)text {
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
@@ -35,6 +53,11 @@
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Strata"];
+    NSMenuItem *mtpItem = [appMenu addItemWithTitle:NSLocalizedString(@"MTP Speculative Decoding", nil)
+                                            action:@selector(toggleMTP:) keyEquivalent:@""];
+    mtpItem.target = self;
+    mtpItem.state = [self mtpEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
+    [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:NSLocalizedString(@"Quit Strata", nil) action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
     [menu addItem:appItem];
@@ -104,6 +127,22 @@
     NSURL *ready = [self.runDirectory URLByAppendingPathComponent:@"ready.json"];
     NSURL *python = [resources URLByAppendingPathComponent:@"python"];
     NSURL *terminal = [resources URLByAppendingPathComponent:@"terminal"];
+    NSMutableArray<NSString *> *engineArgs = [@[
+        @"--device", @"0", @"--model", [model URLByAppendingPathComponent:@"Qwen4-35B-A3B-Compact.strata"].path,
+        @"--ple-gguf", [model URLByAppendingPathComponent:@"Qwen4-35B-A3B-PLE-Q4.gguf"].path,
+        @"--max-ctx", @"2048", @"--max-tokens", @"128", @"--ple-io", @"mmap",
+    ] mutableCopy];
+    NSString *mtpPath = [model URLByAppendingPathComponent:@"Qwen4-35B-A3B-MTP.strata"].path;
+    BOOL isDirectory = NO;
+    if ([self mtpEnabled]) {
+        if ([fm fileExistsAtPath:mtpPath isDirectory:&isDirectory] && !isDirectory &&
+            [fm isReadableFileAtPath:mtpPath]) {
+            [engineArgs addObjectsFromArray:@[@"--mtp", mtpPath, @"--spec", @"1"]];
+        } else {
+            const char *message = "MTP draft model unavailable. Starting plain decode.\n";
+            [log writeData:[NSData dataWithBytes:message length:strlen(message)]];
+        }
+    }
     NSDictionary *settings = @{
         @"exe": [resources URLByAppendingPathComponent:@"engine/bin/strata-nvk"].path,
         @"arch": @"qwen4exp_q4_lite",
@@ -111,9 +150,7 @@
         @"tokenizer": [resources URLByAppendingPathComponent:@"tokenizer"].path,
         @"open_browser": @NO,
         @"thinking": @NO,
-        @"args": @[@"--device", @"0", @"--model", [model URLByAppendingPathComponent:@"Qwen4-35B-A3B-Compact.strata"].path,
-                   @"--ple-gguf", [model URLByAppendingPathComponent:@"Qwen4-35B-A3B-PLE-Q4.gguf"].path,
-                   @"--max-ctx", @"2048", @"--max-tokens", @"128", @"--ple-io", @"mmap"],
+        @"args": engineArgs,
     };
     NSData *json = [NSJSONSerialization dataWithJSONObject:settings options:0 error:error];
     if (json == nil || ![json writeToURL:config options:NSDataWritingAtomic error:error]) return NO;

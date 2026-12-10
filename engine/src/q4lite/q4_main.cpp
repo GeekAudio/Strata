@@ -455,8 +455,15 @@ int main(int argc, char** argv) {
         const std::uintmax_t file_b = o.model.empty() ? 0 : std::filesystem::file_size(o.model, fec);
         std::string tier_lc = man.tier;
         for (char& ch : tier_lc) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+#if defined(STRATA_USE_NVK_CUDA)
+        // A single Intel macOS slot uses different trunk and workspace placement.
+        // Budget it from the remaining VRAM after loading the engine.
+        const bool check_after_engine_init = o.parallel <= 1;
+#else
+        const bool check_after_engine_init = false;
+#endif
         const Q4MtpPlan plan_m = q4_mtp_plan(free_b >> 20, fec ? 0 : static_cast<uint64_t>(file_b >> 20), o.max_tokens, o.chunk_set, o.max_ctx, std::max(1, o.parallel), o.vram_reserve_mb,
-                                             tier_lc.find("ultra") != std::string::npos, halo == 2 ? kHaloLazyPerTokenMib : 0.0);   // halo fast: the lazily allocated workspaces of the 4096-token chunk are part of the plan (REVIEW-STRIX M4)
+                                             tier_lc.find("ultra") != std::string::npos, halo == 2 ? kHaloLazyPerTokenMib : 0.0, check_after_engine_init);
         for (const std::string& n : plan_m.notes) std::fprintf(stderr, "strata-q4-lite: note: %s\n", n.c_str());
         o.max_tokens = plan_m.chunk;
         if (o.parallel > plan_m.slots) o.parallel = plan_m.slots;
@@ -733,6 +740,17 @@ int main(int argc, char** argv) {
         }
     }
 
+#if defined(STRATA_USE_NVK_CUDA)
+    if (!o.mtp.empty() && o.parallel <= 1) {
+        const uint64_t free_mib = q4_free_device_bytes(o.device) >> 20;
+        if (free_mib < o.vram_reserve_mb) {
+            std::fprintf(stderr, "strata-q4-lite: note: MTP drafter off (%llu MiB free after model load, %llu MiB required)\n",
+                         static_cast<unsigned long long>(free_mib),
+                         static_cast<unsigned long long>(o.vram_reserve_mb));
+            o.mtp.clear();
+        }
+    }
+#endif
     const int V = model.cfg.V;
     Q4Mtp mtp;
     const bool use_mtp = !o.mtp.empty();

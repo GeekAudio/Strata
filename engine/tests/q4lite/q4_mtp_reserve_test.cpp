@@ -75,6 +75,12 @@ int main() {
         const Q4MtpPlan d = q4_mtp_plan(5200, kCompact, 1024, false, 131072, 1, 1000);   // chunk comes down before the drafter
         CHECK(!d.drop_mtp && d.chunk < 1024);
     }
+    {   // NVK single-slot startup checks actual free VRAM after loading the trunk.
+        const Q4MtpPlan estimate = q4_mtp_plan(4260, kCompact, 128, true, 2048, 1, 1000);
+        const Q4MtpPlan deferred = q4_mtp_plan(4260, kCompact, 128, true, 2048, 1, 1000, false, 0.0, true);
+        CHECK(estimate.drop_mtp);
+        CHECK(!deferred.drop_mtp && deferred.chunk == 128 && deferred.reserve_mib == q4_mtp_reserve_mib(128, 2048));
+    }
     {   // STRATA_RDNA23's prefill stage (160 MiB by default) comes on top of the plan's reserve: after the stage the card keeps what the plan sized for the drafter,
         // the 128K KV growth and the prompt workspace (the Control's start: 128K, int8 KV, --mtp --spec 2, one slot, no --vram-reserve)
         CHECK(q4_rdna23_stage_reserve_mib(160) >= 160 + 1);

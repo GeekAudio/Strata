@@ -135,7 +135,7 @@ struct Q4MtpPlan {
 // user_reserve_mib: the --vram-reserve in effect (a larger value wins).
 // slots_small_chunk: the tier decodes slower with the drafter, --parallel slots and a chunk above 256 (measured on the Ultra tier, RTX 5090, 100 % of the experts on the card, --parallel 3: decode 193 tok/s
 // at chunk 512 and 1024, 231 at chunk 256 and with one slot at any chunk; Compact and Balanced do not show it).
-inline Q4MtpPlan q4_mtp_plan(uint64_t free_mib, uint64_t model_mib, int chunk, bool chunk_explicit, long long ctx, int slots, uint64_t user_reserve_mib, bool slots_small_chunk = false, double lazy_per_token_mib = 0.0) {
+inline Q4MtpPlan q4_mtp_plan(uint64_t free_mib, uint64_t model_mib, int chunk, bool chunk_explicit, long long ctx, int slots, uint64_t user_reserve_mib, bool slots_small_chunk = false, double lazy_per_token_mib = 0.0, bool check_after_engine_init = false) {
     Q4MtpPlan p;
     p.chunk = chunk;
     p.slots = std::max(1, slots);
@@ -150,7 +150,10 @@ inline Q4MtpPlan q4_mtp_plan(uint64_t free_mib, uint64_t model_mib, int chunk, b
         line("prefill chunk " + std::to_string(p.chunk) + " -> 256 (the model does not fit the card's " + std::to_string(free_mib) + " MiB free memory: a bigger chunk would cost experts on the card)");
         p.chunk = 256;
     }
-    auto fits = [&](int c, int s) { return free_mib == 0 || q4_mtp_resident_mib(c, ctx, s, lazy_per_token_mib) <= free_mib; };
+    auto fits = [&](int c, int s) {
+        return check_after_engine_init || free_mib == 0 ||
+               q4_mtp_resident_mib(c, ctx, s, lazy_per_token_mib) <= free_mib;
+    };
     if (!fits(p.chunk, p.slots)) {   // 1. fewer slots
         int s = p.slots;
         while (s > 1 && !fits(p.chunk, s)) --s;

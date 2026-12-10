@@ -25,7 +25,7 @@ Change the chat language from **About → Settings → Language**.
 Place [the Qwen4 MTP draft file](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/main/Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata)
 next to the Compact model and name it `Qwen4-35B-A3B-MTP.strata`. In
 `Strata.app`, choose **Strata → MTP Speculative Decoding** and reopen
-the app. The test release uses one draft token per round. Plain decode
+the app. MTP attempts one draft token per round. Plain decode
 is the default and remains available in the same menu. If the sidecar
 is missing or the available VRAM cannot hold it, the app uses plain
 decode.
@@ -35,6 +35,12 @@ The command-line engine accepts the same draft file via
 context, prompt and output length for a comparison. The desktop service
 reports draft counts in `/v1/status` under `last_timings`, including
 `draft_n` and `draft_n_accepted` after a request.
+
+On Ampere `sm_86`, set `STRATA_Q4_MTP_NARROW=1` when launching the
+engine to try adaptive verification for one-draft greedy decoding.
+It skips the second target position when the draft has low confidence.
+For the desktop app, enable MTP, quit the app, and launch it from Terminal
+with `STRATA_Q4_MTP_NARROW=1 /Applications/Strata.app/Contents/MacOS/Strata`.
 
 ## Install the command-line engine and check the GPU
 
@@ -141,12 +147,17 @@ v0.2.8 的 NVK 渲染库。二进制使用临时签名。
 
 将 [Qwen4 草稿模型](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/main/Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata)
 放到 Compact 模型同目录，命名为 `Qwen4-35B-A3B-MTP.strata`。在菜单栏选择
-「Strata → MTP 投机解码」，然后重新打开应用。测试版本每轮尝试 1 个草稿 token。
+「Strata → MTP 投机解码」，然后重新打开应用。MTP 每轮尝试 1 个草稿 token。
 默认使用普通解码，可在同一菜单关闭 MTP。草稿文件缺失或可用显存不足时，应用使用普通解码。
 
 命令行可传入 `--mtp /path/to/Qwen4-35B-A3B-MTP.strata --spec 1`。
 对比时保持模型、上下文、提示词和生成长度一致。桌面端完成请求后，可从本地
 `/v1/status` 的 `last_timings` 查看草稿数 `draft_n` 和接受数 `draft_n_accepted`。
+
+在 Ampere `sm_86` 上，启动引擎时设置 `STRATA_Q4_MTP_NARROW=1`，
+可在单草稿贪心解码中试用自适应验证。草稿置信度较低时，引擎会跳过主模型的第二个位置。
+桌面版可先开启 MTP 并退出应用，再从终端运行
+`STRATA_Q4_MTP_NARROW=1 /Applications/Strata.app/Contents/MacOS/Strata`。
 
 命令行包解压后，在压缩包目录执行 `bash install.sh`。安装脚本验证文件摘要，并创建
 `~/.local/bin/strata-nvk`。可用 `~/.local/bin/strata-nvk --gpu-arch --device 0` 查看所选架构，

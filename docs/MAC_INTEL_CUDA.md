@@ -1,10 +1,12 @@
 # Strata on Intel macOS with NVIDIA CUDA
 
 This build runs the Qwen4 engine on Intel macOS through Hackintosh CUDA.
-The tested GPU is a GeForce RTX 3080 10 GB (`sm_86`), using macOS 26.7.4.
-The release offers a desktop app and a command-line engine for macOS 26.
-Both need a working NVIDIA macOS driver. The packages include the
-`sm_86` NVK renderer from Hackintosh CUDA v0.2.8 and use ad-hoc signatures.
+The macOS 26 desktop and command-line packages include native `sm_86` and
+`sm_120` engines. The launcher queries the selected CUDA device at startup.
+The RTX 3080 selects `sm_86`. The RTX 5060 selects `sm_120`, which is
+available in the prerelease for a hardware retest. Both packages require a
+working NVIDIA macOS driver and include the NVK renderer from Hackintosh
+CUDA v0.2.8. The binaries use ad-hoc signatures.
 
 ## Install the desktop app
 
@@ -25,6 +27,7 @@ different compatible renderer for that process.
 
 ```sh
 ~/.local/bin/strata-nvk --version
+~/.local/bin/strata-nvk --gpu-arch --device 0
 ~/.local/bin/strata-nvk --device 0 --mtp-q4-selftest
 ```
 
@@ -62,27 +65,31 @@ for VRAM and system memory.
 
 Use the patched CMake, Clang and staged NVIDIA headers described in the
 [Hackintosh CUDA toolchain guide](https://github.com/GeekAudio/Hackintosh-cuda/blob/codex/cuda-cudnn-acceptance/cuda/experiments/PYTORCH-TOOLCHAIN.md).
-Configure the Qwen4 engine with the NVK SDK and CUDA architecture 86.
+Build one Qwen4 engine per architecture with the same NVK SDK. Pass the
+two build directories to `tools/macos-intel/package.sh` in 86, 120 order.
 
 ```sh
 export NVK_CUDA_COMPILE_OBJECT="$CUDA_SDK/bin/compile-cu-object"
 export NVK_CUDA_HOST_CXX="$(xcrun --find clang++)"
-"$CMAKE_BIN" -S engine/src/q4lite -B build-intel-cuda -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-  -DCMAKE_OSX_SYSROOT="$MACOS_SYSROOT" -DCMAKE_CUDA_COMPILER="$CLANG" \
-  -DCUDAToolkit_ROOT="$CUDA_TOOLKIT_ROOT" -DQ4LITE_NVKCuda=ON \
-  -DQ4LITE_NVK_SDK="$CUDA_SDK" -DQ4LITE_CUDA_ARCH=86 \
-  -DQ4LITE_VENDORED_ZSTD=ON
-"$CMAKE_BIN" --build build-intel-cuda --target strata-q4-lite q4_attn_test
+for arch in 86 120; do
+  "$CMAKE_BIN" -S engine/src/q4lite -B "build-intel-sm_$arch" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+    -DCMAKE_OSX_SYSROOT="$MACOS_SYSROOT" -DCMAKE_CUDA_COMPILER="$CLANG" \
+    -DCUDAToolkit_ROOT="$CUDA_TOOLKIT_ROOT" -DQ4LITE_NVKCuda=ON \
+    -DQ4LITE_NVK_SDK="$CUDA_SDK" -DQ4LITE_CUDA_ARCH="$arch" \
+    -DQ4LITE_VENDORED_ZSTD=ON
+  "$CMAKE_BIN" --build "build-intel-sm_$arch" --target strata-q4-lite
+done
 ```
 
 # Intel macOS 上的 Strata CUDA 版
 
 此版本通过 Hackintosh CUDA 在 Intel macOS 上运行 Strata 的 Qwen4 引擎。
-已验证的设备为 macOS 26.7.4 上的 RTX 3080 10 GB（`sm_86`）。
-发布提供 macOS 26 Intel 桌面应用和命令行引擎。两者均需要可用的 NVIDIA
-macOS 驱动。安装包自带 Hackintosh CUDA v0.2.8 的 `sm_86` NVK
-renderer，二进制使用临时签名。
+macOS 26 Intel 桌面包和命令行包同时包含 `sm_86`、`sm_120` 原生引擎。
+启动器查询选中的 CUDA 设备，RTX 3080 自动选择 `sm_86`，RTX 5060 自动选择
+`sm_120`。RTX 3080 已在 macOS 26.7.4 上验证，RTX 5060 可用预发布包真机复测。
+两种包都需要可用的 NVIDIA macOS 驱动，并随包提供 Hackintosh CUDA v0.2.8 的
+NVK 渲染库。二进制使用临时签名。
 
 从 [Releases](https://github.com/GeekAudio/Strata/releases) 下载 macOS Intel
 桌面包，解压后将 `Strata.app` 移到「应用程序」。应用内含分词器，并在
@@ -91,8 +98,8 @@ renderer，二进制使用临时签名。
 跟随系统语言，也可从「关于 → 设置 → 语言」手动切换。
 
 命令行包解压后，在压缩包目录执行 `bash install.sh`。安装脚本验证文件摘要，并创建
-`~/.local/bin/strata-nvk`。执行 `~/.local/bin/strata-nvk --device 0 --mtp-q4-selftest`
-可在 RTX 上验证 Q4 MTP 矩阵向量乘法。GDN 与稀疏注意力也已对照 CPU FP64
+`~/.local/bin/strata-nvk`。可用 `~/.local/bin/strata-nvk --gpu-arch --device 0` 查看所选架构，
+用 `~/.local/bin/strata-nvk --device 0 --mtp-q4-selftest` 验证 Q4 MTP 矩阵向量乘法。GDN 与稀疏注意力也已对照 CPU FP64
 参考通过。稀疏注意力的 320 项索引选择全部一致。GDN 预填充使用 GPU 窗口内核。
 
 Compact 主模型与必需的 PLE 文件合计约 23 GB，可从
@@ -107,3 +114,8 @@ Compact 主模型与必需的 PLE 文件合计约 23 GB，可从
 
 驱动只提供 NVAccel 图形显存计数时，
 监控页会标明读数口径。关于页会分别显示驻留显存和系统内存的专家数量。
+
+## 从源码构建
+
+按上方命令用同一份 NVK SDK 分别构建 `sm_86` 和 `sm_120`。
+打包时将两个构建目录按 86、120 的顺序传给 `tools/macos-intel/package.sh`。

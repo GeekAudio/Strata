@@ -63,6 +63,8 @@ TOKENIZER
 for dir in bin lib licenses; do
     /usr/bin/ditto --norsrc "$engine/$dir" "$resources/engine/$dir"
 done
+install -m 644 "$engine/BUILD-IDENTITY" "$engine/VERSION" "$resources/engine/"
+
 /usr/bin/ditto --norsrc "$python_home" "$resources/python"
 for dir in serve strata_control strata_cli data tools; do
     /usr/bin/rsync -a --exclude '__pycache__' --exclude 'test_*.py' --exclude '.DS_Store' \

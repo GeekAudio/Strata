@@ -26,6 +26,9 @@ set(CMAKE_CUDA_RUNTIME_LIBRARY None)
 set(CMAKE_USER_MAKE_RULES_OVERRIDE_CUDA
     "${Q4LITE_NVK_SDK}/tests/pytorch-toolchain/nvk-clang-cuda-rules.cmake")
 enable_language(CUDA)
+# Darwin Clang's --offload-arch is dropped by the SDK object wrapper. Pass
+# the wrapper's target explicitly so a non-Ampere build embeds its own cubins.
+add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:--cuda-gpu-arch=sm_${CMAKE_CUDA_ARCHITECTURES}>")
 add_library(CUDA::cudart SHARED IMPORTED)
 set_target_properties(CUDA::cudart PROPERTIES
   IMPORTED_LOCATION "${Q4LITE_NVK_SDK}/bin/libcudart_nvk.dylib"

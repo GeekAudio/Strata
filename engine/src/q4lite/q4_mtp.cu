@@ -636,7 +636,8 @@ struct Q4Mtp::Impl {
     int K = 2;
     bool use_graphs = true;
     int head_rows = 0;              // 0: the full vocabulary
-    // embed_tokens on the host (12 GB cards): the drafter keeps its own device copy of the first emb_rows rows (S8_K); other ids embed as id 0 (only the draft quality suffers)
+    const uint8_t* mapped_embed = nullptr;  // non-owning device alias of the target's full pinned table
+    // Fallback when the pinned table cannot be mapped: other ids embed as id 0.
     uint8_t* emb_dev = nullptr;
     int emb_rows = 0;
     int* d_embids = nullptr;
@@ -967,7 +968,15 @@ bool Q4Mtp::init(const GpuModel& target, const EngineOptions& eo, cudaStream_t s
         if (!cu_ok(cudaMalloc(reinterpret_cast<void**>(&I.q8tmp), static_cast<size_t>(16) * (max_k / 64) * sizeof(gpu::Q8Blk)), "MTP q8tmp", err)) return false;
     }
     if (!I.h_report && !cu_ok(cudaMallocHost(reinterpret_cast<void**>(&I.h_report), 40 * sizeof(int)), "MTP pinned report", err)) return false;
-    if (!target.embed.p) {
+    if (!target.embed.p && target.h_embed) {
+        void* mapped = nullptr;
+        if (cudaHostGetDevicePointer(&mapped, const_cast<uint8_t*>(target.h_embed), 0) == cudaSuccess) {
+            I.mapped_embed = static_cast<const uint8_t*>(mapped);
+        } else {
+            (void)cudaGetLastError();
+        }
+    }
+    if (!target.embed.p && !I.mapped_embed) {
         const int rows = std::min(c.V, 65536);
         const size_t rb = static_cast<size_t>(c.D / 256) * 262;
         if (!cu_ok(cudaMalloc(reinterpret_cast<void**>(&I.emb_dev), static_cast<size_t>(rows) * rb), "MTP embedding rows", err) ||
@@ -1008,6 +1017,7 @@ void Q4Mtp::destroy() {
     I.head_q4 = MtpMat{};
     if (I.h_report) { cudaFreeHost(I.h_report); I.h_report = nullptr; }
     if (I.screen_buf) { cudaFree(I.screen_buf); I.screen_buf = nullptr; }
+    I.mapped_embed = nullptr;
     if (I.emb_dev) { cudaFree(I.emb_dev); I.emb_dev = nullptr; }
     if (I.d_embids) { cudaFree(I.d_embids); I.d_embids = nullptr; }
     I.emb_rows = 0;
@@ -1081,7 +1091,7 @@ bool Q4Mtp::Impl::body(int n, const float* d_R, const int* ids_dev, int mode, in
         clamp_ids_kernel<<<1, 256, 0, s>>>(ids_dev, emb_rows, n, d_embids);
         L::embed_s8k(emb_dev, D, d_embids, n, E, s);
     } else {
-        L::embed_s8k(tgt->embed.p, D, ids_dev, n, E, s);
+        L::embed_s8k(mapped_embed ? mapped_embed : tgt->embed.p, D, ids_dev, n, E, s);
     }
     L::fwht128(E, Ex, n, D, s);
     rms_rows_kernel<<<n, 256, 0, s>>>(Ex, emb_n1, D, c.eps, en);

@@ -61498,6 +61498,39 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_Q4_MTP_NARROW",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/q4lite/q4_engine.cu",
+     "line": 2352,
+     "backend": "cuda-hip",
+     "fn": "env_flag_set"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/MAC_INTEL_CUDA.md:39",
+    "docs/MAC_INTEL_CUDA.md:43",
+    "docs/MAC_INTEL_CUDA.md:157",
+    "docs/MAC_INTEL_CUDA.md:160"
+   ],
+   "status": "opt-in",
+   "owner": "",
+   "note": "Enable adaptive verification for a single greedy MTP draft on Intel macOS NVK with an sm_86 GPU.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_Q4_NOFUSE",
    "backends": [
     "cuda-hip"

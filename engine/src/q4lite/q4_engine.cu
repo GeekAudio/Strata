@@ -264,6 +264,10 @@ struct Q4Engine::Impl {
     int* d_p0 = nullptr;               // device: the position of the window's first token
     int h_p0 = 0;
     bool win_req = false, win_mode = false;
+    bool spec_single = false;         // enqueue a normal decode step for the drafter
+#if defined(STRATA_USE_NVK_CUDA)
+    bool nvk_sm86 = false;
+#endif
     int win_state[65] = {0};           // per n: 0 fresh, 1 warmed up (one eager window), 2 graphs captured
     cudaGraphExec_t gwin[65] = {nullptr}, gcom[65] = {nullptr}, gwin_fused[65] = {nullptr};
     int win_start_ctx[2] = {0, 0};
@@ -435,6 +439,12 @@ bool Q4Engine::init(GpuModel& model, const EngineOptions& o, strata::kernels::Pl
         const char* pd = std::getenv("STRATA_Q4_D_PDL");
         int ccmaj = 0;
         cudaDeviceGetAttribute(&ccmaj, cudaDevAttrComputeCapabilityMajor, opt.device);
+#if defined(STRATA_USE_NVK_CUDA)
+        int ccmin = 0;
+        const auto arch = cudaDeviceGetAttribute(&ccmin, cudaDevAttrComputeCapabilityMinor, opt.device);
+        p_->nvk_sm86 = ccmaj == 8 && arch == cudaSuccess && ccmin == 6;
+        if (arch != cudaSuccess) (void)cudaGetLastError();
+#endif
         if ((pd && pd[0] == '1' && ccmaj >= 9) || (!pd && bw::pdl_on(opt.device) && ccmaj >= 9)) strata::ling32::gpu::g_pdl_on = true;
     }
     gpu::bw_prefill_warmup(opt.device);
@@ -2001,7 +2011,12 @@ bool Q4Engine::forward(const int* ids, int N, int n_logits, std::vector<float>* 
                 if (!cu_ok(cudaMemcpyAsync(&I.h_fin, I.d_fin, sizeof(int), cudaMemcpyDeviceToHost, s), "finite flag D2H", err)) return false;
             }
         }
-        if (!cu_ok(cudaStreamSynchronize(s), "forward", err)) return false;
+        if (I.spec_single) {
+            gpu::argmax_rows_q4(I.lg, 1, c.V, I.d_argmax, 0, s);
+            gpu::spec_accept(I.d_argmax, I.d_ids, 1, I.d_keep, s);
+        } else if (!cu_ok(cudaStreamSynchronize(s), "forward", err)) {
+            return false;
+        }
         I.graph_ready = true;
         I.gdn_pos_dirty = true;
         for (int i = 0; i < N; ++i) { I.ple_ctx[0] = I.ple_ctx[1]; I.ple_ctx[1] = ids[i]; }
@@ -2328,6 +2343,17 @@ bool Q4Engine::window_ok(int N) const {
     return N <= 64 && m_->vhead_bp.valid() && p_->vhead_sc.arena != nullptr;
 }
 
+bool Q4Engine::spec_single_ok() const {
+#if defined(STRATA_USE_NVK_CUDA)
+    // Changing the verification width can change floating-point results near
+    // a logit tie. Keep mixed widths opt-in until greedy parity is resolved.
+    static const bool enabled = bw::env_flag_set("STRATA_Q4_MTP_NARROW", false);
+    return enabled && p_->nvk_sm86 && window_ok(2) && !opt.capture && !opt.profile && !m_->stager && !p_->batch && !p_->seg && !p_->loop;
+#else
+    return false;
+#endif
+}
+
 int Q4Engine::wide_window_max() const {
     if (window_ok(64)) return 64;
     if (window_ok(32)) return 32;
@@ -2336,8 +2362,19 @@ int Q4Engine::wide_window_max() const {
 
 bool Q4Engine::spec_launch(const int* ids, int N, std::string& err, bool sample) {
     Impl& I = *p_;
-    if (!window_ok(N) || (sample && N > opt.logits_rows)) { err = "spec_launch: no window graphs for N = " + std::to_string(N); return false; }
     if (I.spec_open) { err = "spec_launch: the eager window was not committed"; return false; }
+    if (N == 1 && !sample && spec_single_ok()) {
+        // A single pending token is always kept. Decode it in place, then let the
+        // drafter consume its residuals and argmax on the same stream.
+        I.h_p0 = pos_;
+        if (!cu_ok(cudaMemcpyAsync(I.d_p0, &I.h_p0, sizeof(int), cudaMemcpyHostToDevice, I.s), "p0 H2D", err)) return false;
+        I.spec_single = true;
+        const bool ok = forward(ids, 1, 1, nullptr, err, nullptr);
+        I.spec_single = false;
+        I.win_n = 1;
+        return ok;
+    }
+    if (!window_ok(N) || (sample && N > opt.logits_rows)) { err = "spec_launch: no window graphs for N = " + std::to_string(N); return false; }
     I.spec_pos0 = pos_;
     I.spec_ids.assign(ids, ids + N);
     I.win_req = true;
@@ -2393,6 +2430,7 @@ bool Q4Engine::spec_commit_keep(int keep, int next_tok, std::string& err) {
 
 void Q4Engine::spec_finish(int keep) {
     Impl& I = *p_;
+    if (I.win_n == 1) return;          // the normal decode graph advanced position and PLE history
     for (int i = 0; i < keep && i < static_cast<int>(I.spec_ids.size()); ++i) { I.ple_ctx[0] = I.ple_ctx[1]; I.ple_ctx[1] = I.spec_ids[i]; }
     I.mix->window_committed(I.spec_pos0, keep);
     pos_ = I.spec_pos0 + keep;

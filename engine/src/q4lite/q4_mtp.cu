@@ -65,6 +65,39 @@ __global__ void add_bcast_kernel(const float* __restrict__ h2, const float* __re
 __global__ void clamp_ids_kernel(const int* __restrict__ ids, int limit, int n, int* __restrict__ out) {
     for (int i = threadIdx.x; i < n; i += blockDim.x) out[i] = ids[i] < limit ? ids[i] : 0;
 }
+#if defined(STRATA_USE_NVK_CUDA)
+constexpr int kDraftConfBlocks = 64;
+constexpr int kDraftConfThreads = 256;
+constexpr float kDraftVerifyMinProbability = 0.80f;
+
+// The argmax is already available. Sum exp(logit - max) across the GPU
+// instead of scanning the full vocabulary in a single block.
+__global__ void draft_conf_partials(const float* logits, int rows, const int* winner, float* partials) {
+    __shared__ float warp_sums[kDraftConfThreads / 32];
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const float max_logit = logits[*winner];
+    float sum = 0.0f;
+    for (int i = blockIdx.x * blockDim.x + tid; i < rows; i += kDraftConfBlocks * blockDim.x) {
+        sum += __expf(logits[i] - max_logit);
+    }
+    for (int offset = 16; offset > 0; offset >>= 1) sum += __shfl_down_sync(0xffffffffu, sum, offset);
+    if (lane == 0) warp_sums[tid >> 5] = sum;
+    __syncthreads();
+    if (tid == 0) {
+        float total = 0.0f;
+        for (float value : warp_sums) total += value;
+        partials[blockIdx.x] = total;
+    }
+}
+
+__global__ void draft_conf_finish(const float* partials, float* confidence) {
+    const int lane = threadIdx.x;
+    float sum = partials[lane] + partials[lane + 32];
+    for (int offset = 16; offset > 0; offset >>= 1) sum += __shfl_down_sync(0xffffffffu, sum, offset);
+    if (lane == 0) *confidence = 1.0f / sum;
+}
+#endif
 __global__ void gather_token_kernel(const int* __restrict__ ids, const int* __restrict__ idx, int* __restrict__ out) {
     if (threadIdx.x == 0) *out = ids[*idx];
 }
@@ -650,6 +683,9 @@ struct Q4Mtp::Impl {
     float* Rsel = nullptr;          // [hc*D] the drafter's residual streams of the selected row (input of the next draft step)
     int *d_dr = nullptr, *d_dr2 = nullptr, *d_pn = nullptr, *d_pos = nullptr, *d_report = nullptr;
     float* d_conf = nullptr;        // [8] the draft head's top-1 probability of each draft of the round (--mtp-conf)
+#if defined(STRATA_USE_NVK_CUDA)
+    float* conf_partials = nullptr;
+#endif
     float* conf_dst = nullptr;       // where the next head pass writes its confidence (nullptr: not computed)
     bool need_conf = false;          // true only when --mtp-conf > 0; false allows lossless bit-plane draft head (the Strix Halo always computes it: its min_p gate reads it)
     int* tok2_dst = nullptr;        // STRATA_HALO_Q4: runner-up Top-2 token output from screen_top2_minp_gate (nullptr if unused)
@@ -940,6 +976,9 @@ bool Q4Mtp::init(const GpuModel& target, const EngineOptions& eo, cudaStream_t s
     const size_t asc_b = al(attn_scratch_bytes(I.as, I.M, I.max_ctx)), ast_b = al(attn_state_bytes(I.as, I.max_ctx));
     const size_t win_b = al(attn_win_dev_bytes(I.as)), vb_b = al(attn_verify_bytes(I.as));
     total += asc_b + ast_b + win_b + vb_b + al(HD * 4) + al(128 * 4);
+#if defined(STRATA_USE_NVK_CUDA)
+    total += al(kDraftConfBlocks * sizeof(float));
+#endif
     if (!cu_ok(cudaMalloc(&I.arena, total), "cudaMalloc (MTP scratch + KV)", err)) return false;
     I.arena_bytes = total;
     uint8_t* p = static_cast<uint8_t*>(I.arena);
@@ -952,6 +991,9 @@ bool Q4Mtp::init(const GpuModel& target, const EngineOptions& eo, cudaStream_t s
     if (!attn_state_assign(I.as, I.max_ctx, take(ast_b), I.ast)) { err = "MTP attn state"; return false; }
     if (!attn_win_dev_assign(I.as, take(win_b), I.win) || !attn_verify_assign(I.as, take(vb_b), I.vb)) { err = "MTP attn window buffers"; return false; }
     I.Rsel = static_cast<float*>(take(HD * 4));
+#if defined(STRATA_USE_NVK_CUDA)
+    I.conf_partials = static_cast<float*>(take(kDraftConfBlocks * sizeof(float)));
+#endif
     {
         int* ip = static_cast<int*>(take(128 * 4));
         I.d_dr = ip; I.d_pn = ip + 8; I.d_pos = ip + 16; I.d_report = ip + 24; I.d_aux = ip + 64; I.d_conf = reinterpret_cast<float*>(ip + 72); I.d_dr2 = ip + 88;
@@ -1184,8 +1226,16 @@ bool Q4Mtp::Impl::body(int n, const float* d_R, const int* ids_dev, int mode, in
             gpu::argmax_rows_q4(lg, 1, head_rows, d_tok_out, 2048, s);
         } else {
             gemv_dense(tgt->head, xlast, 1, lg, c.V, s);
+#if defined(STRATA_USE_NVK_CUDA)
+            gpu::argmax_rows_q4(lg, 1, c.V, d_tok_out, 2048, s);
+            if (conf_dst) {
+                draft_conf_partials<<<kDraftConfBlocks, kDraftConfThreads, 0, s>>>(lg, c.V, d_tok_out, conf_partials);
+                draft_conf_finish<<<1, 32, 0, s>>>(conf_partials, conf_dst);
+            }
+#else
             if (conf_dst) gpu::top1_prob(lg, c.V, conf_dst, s);
             gpu::argmax_rows_q4(lg, 1, c.V, d_tok_out, 2048, s);
+#endif
         }
     }
     return true;
@@ -1403,7 +1453,7 @@ bool Q4Mtp::set_tail(int T, std::string& err) {
 bool Q4Mtp::spec_enqueue_wait(const Q4Engine::SpecDev& sd, int N, int* rep, std::string& err) {
     Impl& I = *p_;
     cudaStream_t s = I.s;
-    if (N < 2 || N > 16) { err = "spec: window size out of range (2..16)"; return false; }   // N = K + 1 for MTP windows; host-drafted windows (--lookup) are 2..16 wide
+    if (N < 1 || N > 16) { err = "spec: window size out of range (1..16)"; return false; }
     auto refresh = [&](cudaStream_t st) -> bool {
         gpu::build_refresh_ids(sd.ids, sd.am, sd.keep, N, I.d_ids, st);
         attn_win_set_pos_dev(I.as, I.win, sd.p0, 0, N, st);
@@ -1624,6 +1674,7 @@ bool SpecDecoder::start(const int* ids, int n, int done, int first_tok, std::str
     if (!mtp_.step(eng_.streams_dev(), nt.data(), n, done, &d1, err)) return false;
     mtp_pos_ = done + n;
     if (!mtp_.spec_init(K_, err)) return false;
+    dconf_[0] = 1.0f;  // the prefill draft has no measured confidence
     return mtp_.spec_prime(eng_.pos(), d1, dr_, err);
 }
 
@@ -1669,7 +1720,15 @@ bool SpecDecoder::decode(std::vector<int>& seq, int& made, int limit, const Spec
     const bool use_eager = !use_graph && gpu::rdna23_mtp_on(eng_.opt.device) && eng_.eager_spec_ok(K + 1);
     if (!use_graph && !use_eager) { end = DecodeEnd::NeedPlain; return true; }
     const bool host_src = hd_ != nullptr;
-    mtp_.set_need_conf(lk_.mtp_tau > 0.0f);
+#if defined(STRATA_USE_NVK_CUDA)
+    const bool narrow_enabled = !host_src && K == 1 && eng_.spec_single_ok();
+    const bool narrow_verify = narrow_enabled && !sampled;
+#else
+    constexpr bool narrow_enabled = false;
+#endif
+    // Captured refresh graphs keep the same confidence calculation across
+    // greedy and sampled requests. Only greedy requests use it to narrow.
+    mtp_.set_need_conf(lk_.mtp_tau > 0.0f || narrow_enabled);
     // Blackwell Stage 9: enable BwGpuSuffixIndex for MTP + Suffix hybrid m=12..16 windows when m16n8k32 verify TC is active!
     const bool gpu_suf_on = !host_src && !sampled && bw::tree16_on(eng_.opt.device) && bw::win_tc_on(eng_.opt.device) && eng_.window_ok(12);
     gpu::BwGpuSuffixIndex gpu_suf;
@@ -1740,6 +1799,14 @@ bool SpecDecoder::decode(std::vector<int>& seq, int& made, int limit, const Spec
                 use = std::max<int>(1, use);
                 N = use + 1;
             }
+#if defined(STRATA_USE_NVK_CUDA)
+            if (narrow_verify && dconf_[0] < kDraftVerifyMinProbability) {
+                // The target still produces the next token and warms the drafter.
+                // No speculative position is evaluated or committed this round.
+                use = 0;
+                N = 1;
+            }
+#endif
             for (int j = 0; j < use; ++j) win[1 + j] = dr_[j];
             mtp_used = use;
             if (halo_pld_on && room - 1 > use) {
